@@ -17,7 +17,8 @@ import {
 } from "./engine.mjs";
 const $ = (s) => document.querySelector(s),
   main = $("main"),
-  modal = $("dialog"),
+  modal = $("#sheet"),
+  prefs = $("#preferences"),
   uid = () => crypto.randomUUID();
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (x) => "&#" + x.charCodeAt(0) + ";");
@@ -27,7 +28,18 @@ const paths = {
   Wardrobe: "M9 7a3 3 0 1 1 4 3q-1 0-1 2L2 18v1h20v-1l-10-6",
   Outfits: "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
   Insights: "M4 20V10m8 10V4m8 16v-7",
-  Gear: "M10 2h4l.6 2.7 2 .9L19 4l2 3-1.8 2.1.6 2.2L22 12v3l-2.7.6-1.1 1.8.8 2.6-3 1.6-1.8-1.9-2.2.3-1 2H8l-.6-2.7-1.8-1.1-2.6.6-1.4-3 1.9-1.7-.2-2.2L2 11V8l2.7-.5 1-1.8L5 3.5 8 2.2 10 4z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  Gear: "M19.39 8.94L19.73 9.93L22.05 10.23L22.05 13.77L19.73 14.07L19.39 15.06L18.93 16.00L20.36 17.85L17.85 20.36L16.00 18.93L15.06 19.39L14.07 19.73L13.77 22.05L10.23 22.05L9.93 19.73L8.94 19.39L8.00 18.93L6.15 20.36L3.64 17.85L5.07 16.00L4.61 15.06L4.27 14.07L1.95 13.77L1.95 10.23L4.27 9.93L4.61 8.94L5.07 8.00L3.64 6.15L6.15 3.64L8.00 5.07L8.94 4.61L9.93 4.27L10.23 1.95L13.77 1.95L14.07 4.27L15.06 4.61L16.00 5.07L17.85 3.64L20.36 6.15L18.93 8.00ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0",
+  sun: "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  moon: "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
+  system: "M8 3h8q2 0 2 2v14q0 2-2 2H8q-2 0-2-2V5q0-2 2-2ZM11 18h2",
+  edit: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
+  copy: "M9 9h12v12H9zM5 15H3V3h12v2",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  undo: "M9 5l-6 6 6 6M3 11h11q7 0 7 8",
+  camera: "M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  photos: "M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 9h.1",
+  pin: "M12 22S4 15 4 10a8 8 0 1 1 16 0c0 5-8 12-8 12ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  more: "M5 12h.1M12 12h.1M19 12h.1",
   Settings:
     "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   heart: "M12 21L3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z",
@@ -68,12 +80,15 @@ document.onclick = async (e) => {
       alert(err.message);
     } finally {
       b.disabled = false;
+      if (e.detail && document.activeElement === b) b.blur();
     }
   }
 };
 let timer;
 function toast(t) {
   clearTimeout(timer);
+  const host = modal.open ? modal : prefs.open ? prefs : document.body;
+  if ($("#toast").parentNode !== host) host.append($("#toast"));
   $("#toast").textContent = t;
   timer = setTimeout(() => ($("#toast").textContent = ""), 3200);
 }
@@ -95,7 +110,11 @@ const sel = (label, k, v, arr) =>
   '<select name="' +
   k +
   '">' +
-  arr
+  ((v == null || v === "") &&
+  !arr.some((x) => (Array.isArray(x) ? x[0] : x) === "")
+    ? [["", "—"], ...arr]
+    : arr
+  )
     .map((x) => {
       let [a, b] = Array.isArray(x) ? x : [x, x];
       return (
@@ -112,8 +131,9 @@ const sel = (label, k, v, arr) =>
   "</select></label>";
 const fields = (...a) => '<div class="fields">' + a.join("") + "</div>";
 function sheet(title, body, save, caption = "Save") {
+  if (modal.contains($("#toast"))) document.body.append($("#toast"));
   modal.innerHTML =
-    '<div class="row"><h2>' +
+    '<div class="row"><h2 tabindex="-1" autofocus id="sheetHeading">' +
     esc(title) +
     "</h2>" +
     btn(icon("close"), () => modal.close(), "plain", "Close") +
@@ -136,6 +156,7 @@ function sheet(title, body, save, caption = "Save") {
     }
   };
   modal.showModal();
+  $("#sheetHeading").focus({ preventScroll: true });
   modal.scrollTop = 0;
 }
 let db,
@@ -195,12 +216,14 @@ function reset() {
   tune = "";
 }
 function go(t) {
+  prefs.close();
   tab = t;
   toast("");
   selecting = false;
   selected = [];
   modal.close();
   render();
+  main.scrollTop = 0;
   scrollTo(0, 0);
 }
 function read() {
@@ -424,8 +447,7 @@ async function refresh(force = false, enable = false) {
   } finally {
     if (id === request) {
       loading = false;
-      if (!modal.open && !inFlight && ["Today", "Settings"].includes(tab))
-        render();
+      if (!modal.open && !inFlight && (tab === "Today" || prefs.open)) render();
     }
   }
 }
@@ -452,11 +474,10 @@ function locationSheet(trip, issue = "") {
         " Choose a city or enable location in browser settings.</p>"
       : "") +
       (!trip && !demo
-        ? btn("Use my location", useLocation, "wide on") +
+        ? btn("Use my location", useLocation, "wide") +
           (s.prefs.loc ? btn("Clear location", forgetLocation, "wide") : "")
         : "") +
-      input("City or postal code", "q", "", "text", "required") +
-      "<p>City labels come from GeoNames. Searches and rounded coordinates go to Open-Meteo.</p>",
+      input("City or postal code", "q", "", "text", "required"),
     async (o) => {
       let data = await json(
         "https://geocoding-api.open-meteo.com/v1/search?count=7&name=" +
@@ -710,8 +731,7 @@ function weatherSheet(w) {
                 "wide",
               )
             : "") +
-          btn("Choose city", () => locationSheet(), "wide") +
-          '<p>City labels use the nearest town in <a href="https://www.geonames.org/">GeoNames</a>. Rounded coordinates go to <a href="https://open-meteo.com/">Open-Meteo</a>.</p>'),
+          btn("Choose city", () => locationSheet(), "wide")),
   );
 }
 let change = null,
@@ -805,7 +825,9 @@ function today() {
   }
   let looks = rank(s, { ...c, change }, w, locks, skip, seen, date);
   shown = looks[0];
-  let undo = historyStack.length ? btn("↶ Undo", undoSwipe, "plain undo") : "";
+  let undo = historyStack.length
+    ? btn(icon("undo"), undoSwipe, "plain undo", "Undo")
+    : "";
   if (!shown)
     return (
       head +
@@ -823,7 +845,7 @@ function today() {
           reset();
           render();
         },
-        "wide on",
+        "wide",
       ) +
       btn("Open wardrobe", () => go("Wardrobe"), "wide") +
       "</section>"
@@ -883,7 +905,7 @@ function card(r, c, w, undo) {
       saved ? "plain loved" : "plain",
       saved ? "Unsave" : "Favorite",
     ) +
-    btn("•••", () => options(r, c, w), "plain more", "Outfit options") +
+    btn(icon("more"), () => options(r, c, w), "plain more", "Outfit options") +
     "</div></div>" +
     flatlay(r.ids) +
     '<div class="caption">' +
@@ -914,7 +936,7 @@ function card(r, c, w, undo) {
 function options(r, c, w) {
   sheet(
     "Outfit options",
-    btn("Why this outfit?", () => explain(r, c, w), "wide on") +
+    btn("Why this outfit?", () => explain(r, c, w), "wide") +
       btn(
         "Show another",
         () => {
@@ -959,6 +981,16 @@ async function undoSwipe() {
   regen = previous.regen;
   render();
 }
+function motion(deck, reason, amount = 1) {
+  const hint = deck.querySelector("#motion");
+  const label =
+    { Cold: "🥶 Too cold", Hot: "🥵 Too hot", Style: "🙅 Not my style" }[
+      reason
+    ] || "";
+  if (hint.textContent !== label) hint.textContent = label;
+  deck.dataset.swipe = reason || "";
+  deck.style.setProperty("--power", String(Math.min(1, amount)));
+}
 async function swipe(reason) {
   if (!shown || inFlight || !$("#deck")) return;
   inFlight = true;
@@ -970,6 +1002,7 @@ async function swipe(reason) {
     ["Top", "Bottom", "Dress", "Midlayer", "Coat"].includes(item(id).type),
   );
   try {
+    motion(deck, reason);
     let animation = deck.animate?.(
       [
         { transform: deck.style.transform || "none" },
@@ -1006,6 +1039,7 @@ async function swipe(reason) {
   } catch (err) {
     deck.getAnimations().forEach((a) => a.cancel());
     deck.style.transform = "";
+    motion(deck, null);
     toast(err.message);
   } finally {
     inFlight = false;
@@ -1014,12 +1048,12 @@ async function swipe(reason) {
 function bindDeck(deck) {
   let start = null,
     moved = false;
-  const hint = deck.querySelector("#motion");
+
   function resetDrag() {
     start = null;
     deck.style.transform = "";
     deck.classList.remove("dragging");
-    hint.textContent = "";
+    motion(deck, null);
   }
   deck.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || inFlight) return;
@@ -1035,8 +1069,7 @@ function bindDeck(deck) {
     deck.setPointerCapture(e.pointerId);
     deck.classList.add("dragging");
     let action = direction(x, y, 15);
-    hint.textContent =
-      { Cold: "Too cold", Hot: "Too hot", Style: "Not my style" }[action] || "";
+    motion(deck, action, Math.hypot(x, y) / 65);
     deck.style.transform =
       "translate(" +
       x * 0.32 +
@@ -1213,7 +1246,7 @@ function piece(id, ids) {
   );
 }
 const statuses = ["Ready", "Laundry", "Unavailable", "Seasonal", "Archived"];
-function edit(i = { type: "Top", status: "Ready" }, queue = []) {
+function edit(i = { type: "" }, queue = []) {
   let files = queue,
     src = i.photo,
     version = 0,
@@ -1225,8 +1258,18 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
     '<div class="mini" id="preview">' +
       pic(i) +
       '</div><div class="line capture">' +
-      btn("Take photo", () => el.camera.click(), "on") +
-      btn("Choose " + (i.id ? "photo" : "photos"), () => el.photos.click()) +
+      btn(
+        icon("camera") + "Camera",
+        () => el.camera.click(),
+        "",
+        "Take photo",
+      ) +
+      btn(
+        icon("photos") + "Photos",
+        () => el.photos.click(),
+        "",
+        i.id ? "Choose photo" : "Choose photos",
+      ) +
       '<input hidden type="file" accept="image/*" capture="environment" id="camera">' +
       '<input hidden type="file" id="photos" accept="image/*" ' +
       (i.id ? "" : "multiple") +
@@ -1250,7 +1293,7 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
       '<canvas aria-label="Brush over the cutout" id="brush"></canvas><button type="button" id="resetCut">Reset cutout</button></details>' +
       input("Name", "name", i.name, "text", 'required maxlength="100"') +
       fields(
-        sel("Category", "type", i.type, types),
+        sel("Category", "type", i.type, [["", "Choose category"], ...types]),
         input("Primary color", "color", i.color),
       ) +
       "<details><summary>Style, warmth & availability</summary>" +
@@ -1332,6 +1375,7 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
     async (o) => {
       if (processing || failed)
         throw Error("Wait for a valid cutout or discard this photo.");
+      if (!o.type) throw Error("Choose a garment category.");
       if (!o.name.trim()) throw Error("Enter a name");
       if (o.min && o.max && +o.min > +o.max) throw Error("Invalid range");
       if (
@@ -1353,6 +1397,8 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
         id: i.id || uid(),
         photo: src,
         cutout: src !== i.photo ? true : i.cutout,
+        status: o.status || "Ready",
+        form: o.form || "1",
         heat: +o.heat,
         min: cel(o.min),
         max: cel(o.max),
@@ -1467,7 +1513,7 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
     start(list);
   };
   el.namedItem("type").onchange = (e) => {
-    el.heat.value = heats[types.indexOf(e.target.value)];
+    el.heat.value = heats[types.indexOf(e.target.value)] ?? i.heat ?? 1;
     if (
       el.namedItem("name").value === autoName &&
       autoName.startsWith(colorHint + " ")
@@ -1489,7 +1535,7 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
 function gallery() {
   return (
     '<div class="row"><h1>Wardrobe</h1>' +
-    btn(icon("plus") + "Add", () => edit(), "primary") +
+    btn(icon("plus"), () => edit(), "primary round", "Add") +
     '</div><div class="searchBar"><input type="search" id="search" placeholder="Search your wardrobe" aria-label="Search" value="' +
     esc(search) +
     '">' +
@@ -1507,7 +1553,7 @@ function gallery() {
           },
           "Apply",
         ),
-      "on",
+      filter !== "All" || status !== "All" ? "on" : "",
       "Filter wardrobe",
     ) +
     '</div><div class="row">' +
@@ -1650,34 +1696,46 @@ function builder(ids = [], prior) {
     prior ? "Edit outfit" : "Build an outfit",
     fields(
       input("Date", "date", prior?.date || date, "date", "required"),
-      sel("Action", "kind", prior?.kind || "Saved", [
+      sel("Action", "kind", prior?.kind || "", [
+        ["", "Choose action"],
         "Saved",
         "Worn",
         "Planned",
       ]),
     ) + '<p id="chosen"></p><div class="grid" id="picker"></div>',
-    (o) => log(ids, o.kind, false, o.date, prior),
+    (o) => {
+      if (!o.kind) throw Error("Choose an action.");
+      return log(ids, o.kind, false, o.date, prior);
+    },
     "Save outfit",
   );
-  function draw() {
+  const pieces = s.items.filter(
+    (i) => i.status !== "Archived" || ids.includes(i.id),
+  );
+  const picker = $("#picker");
+  picker.innerHTML = pieces
+    .map((i) =>
+      btn(
+        pic(i) +
+          esc(i.name) +
+          (i.status === "Ready" ? "" : " · " + esc(i.status)) +
+          '<span class="picked">' +
+          icon("check") +
+          "</span>",
+        () => {
+          ids = toggle(ids, i.id);
+          sync();
+        },
+      ),
+    )
+    .join("");
+  function sync() {
     $("#chosen").innerHTML = names(ids) || "Select pieces below.";
-    $("#picker").innerHTML = s.items
-      .filter((i) => i.status !== "Archived" || ids.includes(i.id))
-      .map((i) =>
-        btn(
-          pic(i) +
-            esc(i.name) +
-            (i.status === "Ready" ? "" : " · " + esc(i.status)),
-          () => {
-            ids = toggle(ids, i.id);
-            draw();
-          },
-          ids.includes(i.id) ? "on" : "",
-        ),
-      )
-      .join("");
+    Array.from(picker.children).forEach((b, j) =>
+      b.setAttribute("aria-pressed", String(ids.includes(pieces[j].id))),
+    );
   }
-  draw();
+  sync();
 }
 function climate(d, ids) {
   const c = context(d),
@@ -1773,9 +1831,7 @@ function feedback(ids, l) {
           ["Comfortable", "Comfortable"],
           ["Hot", "Too warm"],
         ]
-          .map(([r, t]) =>
-            btn(t, () => record(ids, r, l, { zone: zone() }), "on"),
-          )
+          .map(([r, t]) => btn(t, () => record(ids, r, l, { zone: zone() })))
           .join("") +
         "</div><p>Rate the style separately. Each location keeps its own comfort rating.</p>" +
         btn("Loved the look", () => record(ids, "Like", l), "wide")
@@ -1783,7 +1839,8 @@ function feedback(ids, l) {
       (l
         ? "<details><summary>Give specific feedback</summary>"
         : sel("Where", "zone", env.zone, ["Outside", "Indoors"])) +
-      sel("Reason", "reason", "Dislike", [
+      sel("Reason", "reason", "", [
+        ["", "Choose a reason"],
         ["Dislike", "Dislike combination"],
         ["Cold", "Too cold"],
         ["Hot", "Too warm"],
@@ -1806,7 +1863,10 @@ function feedback(ids, l) {
       (l
         ? '<button class="wide primary" type="submit">Save detail</button></details>'
         : ""),
-    (o) => record(ids, o.reason, l, o),
+    (o) => {
+      if (!o.reason) throw Error("Choose a reason.");
+      return record(ids, o.reason, l, o);
+    },
     l ? "" : "Save feedback",
   );
 }
@@ -1855,7 +1915,7 @@ function outfits() {
   let logs = s.logs.filter((l) => section === "All" || l.kind === section);
   return (
     '<div class="row"><h1>Outfits</h1>' +
-    btn(icon("plus") + "Build", () => builder(), "primary") +
+    btn(icon("plus"), () => builder(), "primary round", "Build") +
     '</div><div class="scroll">' +
     ["All", "Saved", "Planned", "Worn"]
       .map((k) =>
@@ -1887,12 +1947,12 @@ function outfits() {
           (l.kind === "Worn" ? "<p>" + checkSummary(l) + "</p>" : "") +
           '<div class="line">' +
           (l.kind === "Worn"
-            ? btn("Check in", () => feedback(l.ids, l), "on")
-            : btn("Wear today", () => log(l.ids, "Worn", false, day()), "on")) +
-          btn("Edit", () => builder(l.ids, l), "plain") +
-          btn("Duplicate", () => builder(l.ids), "plain") +
+            ? btn("Check in", () => feedback(l.ids, l))
+            : btn("Wear today", () => log(l.ids, "Worn", false, day()))) +
+          btn(icon("edit"), () => builder(l.ids, l), "plain", "Edit") +
+          btn(icon("copy"), () => builder(l.ids), "plain", "Duplicate") +
           btn(
-            "Remove",
+            icon("trash"),
             () => {
               if (confirm("Remove this record and its check-in?"))
                 return save((x) => {
@@ -1901,6 +1961,7 @@ function outfits() {
                 });
             },
             "plain",
+            "Remove",
           ) +
           "</div></section>",
       )
@@ -1963,7 +2024,7 @@ async function packing(loc) {
           names([...bag]) +
           "</p>" +
           rows.join("") +
-          "<small>Forecast may change. Weather by Open-Meteo.</small>",
+          "<small>Forecast may change.</small>",
       );
     },
     "Build packing list",
@@ -2166,10 +2227,52 @@ async function restore(file) {
     refresh(true);
   }
 }
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function theme() {
+  try {
+    return localStorage.getItem("loominary.appearance") || "system";
+  } catch {
+    return "system";
+  }
+}
+function applyTheme(mode = theme()) {
+  const dark = mode === "dark" || (mode === "system" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("meta[name=theme-color]").content = dark ? "#18151e" : "#faf8f6";
+  prefs
+    .querySelectorAll("[data-mode]")
+    .forEach((el) =>
+      el.setAttribute("aria-pressed", String(el.dataset.mode === mode)),
+    );
+}
+systemDark.addEventListener("change", () => applyTheme());
+window.addEventListener("storage", (e) => {
+  if (e.key === "loominary.appearance") applyTheme();
+});
+applyTheme();
 function settings() {
   let p = s.prefs;
   return (
-    '<div class="settings"><h1>Settings</h1><div class="panel"><h3>Daily defaults</h3>' +
+    '<div class="row"><h2 id="prefsHeading" autofocus tabindex="-1">Settings</h2>' +
+    btn(icon("close"), () => prefs.close(), "plain", "Close settings") +
+    "</div>" +
+    '<div class="settings"><h3>Appearance</h3><div role="group" aria-label="Appearance" class="modes">' +
+    [
+      ["system", "System"],
+      ["sun", "Light"],
+      ["moon", "Dark"],
+    ]
+      .map(
+        ([symbol, name]) =>
+          '<button type="button" data-mode="' +
+          name.toLowerCase() +
+          '">' +
+          icon(symbol) +
+          name +
+          "</button>",
+      )
+      .join("") +
+    '</div><div class="panel"><h3>Daily defaults</h3>' +
     (!demo
       ? btn(
           esc(p.loc?.name || "Set weather location"),
@@ -2212,21 +2315,50 @@ function settings() {
       () => load(!demo),
       "wide",
     ) +
-    '<p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. City estimates by <a href="https://www.geonames.org/">GeoNames</a>. Only rounded coordinates and city searches go to Open-Meteo.</p></div>'
+    "</div>"
   );
 }
+function showPrefs() {
+  let pos = prefs.open ? prefs.scrollTop : 0;
+  let expanded = prefs.open && prefs.querySelector("details")?.open;
+  if (prefs.contains($("#toast"))) document.body.append($("#toast"));
+  prefs.innerHTML = settings();
+  prefs.querySelector("details").open = !!expanded;
+  prefs.querySelectorAll("[data-mode]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        try {
+          localStorage.setItem("loominary.appearance", b.dataset.mode);
+        } catch {
+          alert("Appearance can’t be saved on this device.");
+        }
+        applyTheme(b.dataset.mode);
+      }),
+  );
+  applyTheme();
+  if (!prefs.open) prefs.showModal();
+  $("#prefsHeading").focus({ preventScroll: true });
+  prefs.scrollTop = pos;
+  bindBackups();
+}
+prefs.addEventListener("click", (e) => {
+  if (e.target !== prefs) return;
+  const r = prefs.getBoundingClientRect();
+  if (
+    e.clientX < r.left ||
+    e.clientX > r.right ||
+    e.clientY < r.top ||
+    e.clientY > r.bottom
+  )
+    prefs.close();
+});
 function render() {
   actions = [];
   $("header").innerHTML =
-    '<div class="line"><img alt="" src="small.png"><strong>Loominary</strong></div>' +
+    "<strong>Loominary</strong>" +
     '<div class="line">' +
-    (demo ? btn("Exit demo", () => load(false), "on tiny") : "") +
-    btn(
-      icon("Gear"),
-      () => go("Settings"),
-      tab === "Settings" ? "on" : "plain",
-      "Settings",
-    ) +
+    (demo ? btn("Exit demo", () => load(false), "tiny") : "") +
+    btn(icon("Gear"), showPrefs, "plain gear", "Settings") +
     "</div>";
   main.className = tab.toLowerCase();
   let pages = {
@@ -2234,10 +2366,9 @@ function render() {
     Wardrobe: gallery,
     Outfits: outfits,
     Insights: insights,
-    Settings: settings,
   };
   $("nav").innerHTML = Object.keys(pages)
-    .filter((t) => t !== "Settings")
+
     .map((t) => btn(icon(t) + t, () => go(t), tab === t ? "on" : ""))
     .join("");
   main.innerHTML =
@@ -2277,24 +2408,50 @@ function render() {
       tiles();
     };
   }
-  if (tab === "Settings") {
-    $("#restore").onchange = (e) => {
-      if (e.target.files[0])
-        restore(e.target.files[0]).catch((err) => alert(err.message));
-    };
-    navigator.storage
-      ?.estimate?.()
-      .then((o) => {
-        if ($("#quota"))
-          $("#quota").textContent =
-            Math.round(o.usage / 1e6) +
-            " MB used of " +
-            Math.round(o.quota / 1e6) +
-            " MB available";
-      })
-      .catch(() => {});
-  }
+  if (prefs.open) showPrefs();
 }
+function bindBackups() {
+  $("#restore").onchange = (e) => {
+    if (e.target.files[0])
+      restore(e.target.files[0]).catch((err) => alert(err.message));
+  };
+  navigator.storage
+    ?.estimate?.()
+    .then((o) => {
+      if ($("#quota"))
+        $("#quota").textContent =
+          Math.round(o.usage / 1e6) +
+          " MB used of " +
+          Math.round(o.quota / 1e6) +
+          " MB available";
+    })
+    .catch(() => {});
+}
+// Keep the installable app portrait-first. Browsers can reserve OS shortcuts.
+for (const type of ["gesturestart", "gesturechange", "gestureend", "dblclick"])
+  document.addEventListener(type, (e) => e.preventDefault(), {
+    passive: false,
+  });
+document.addEventListener(
+  "touchmove",
+  (e) => {
+    if (e.touches.length > 1) e.preventDefault();
+  },
+  { passive: false },
+);
+window.addEventListener(
+  "wheel",
+  (e) => {
+    if (e.ctrlKey || e.metaKey) e.preventDefault();
+  },
+  { passive: false },
+);
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && ["+", "=", "-", "0"].includes(e.key))
+    e.preventDefault();
+});
+if (matchMedia("(display-mode: standalone)").matches)
+  screen.orientation?.lock?.("portrait").catch(() => {});
 async function start() {
   if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
     navigator.serviceWorker.addEventListener("controllerchange", () =>
