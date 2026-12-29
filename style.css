@@ -2038,3 +2038,19 @@ dialog::backdrop {
 #toast {
   pointer-events: none;
 }
+.swaps {
+  max-height: 44dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 0;
+  margin-bottom: 12px;
+}
+.swaps button {
+  align-self: start;
+  overflow-wrap: anywhere;
+  background: transparent;
+}
+.swaps small {
+  color: var(--ink);
+  font-weight: 600;
+}

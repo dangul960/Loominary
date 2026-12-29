@@ -104,6 +104,13 @@ export function migrate(o) {
       (e) =>
         !valid(e.id) ||
         (e.coreIds && !Array.isArray(e.coreIds)) ||
+        (e.reason === "Swap" &&
+          (!e.ids.includes(e.from) ||
+            !e.ids.includes(e.to) ||
+            e.from === e.to ||
+            !itemIds.has(e.from) ||
+            !itemIds.has(e.to) ||
+            Object.values(e.before || {}).some((a) => !Array.isArray(a)))) ||
         Object.values(e.features || {}).some((a) => !Array.isArray(a)),
     ) ||
     o.items.some(
@@ -129,7 +136,7 @@ const band = (t) =>
           : "warm";
 const trait = (field, value) =>
   field + " " + String(value).trim().toLowerCase();
-const traits = ["Color", "Style", "Pattern", "Formality", "Fit"];
+const traits = ["Color", "Style", "Pattern", "Formality", "Fit", "Material"];
 // Supply usable style defaults without requiring a garment questionnaire.
 export function garmentTraits(i) {
   const name = i.name || "";
@@ -203,7 +210,19 @@ export function learn(events, logs = []) {
     .filter((l) => l.kind === "Worn" && l.features && !rejected.has(l.id))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 60);
-  worn.forEach((l, j) => features(l, 0.033 * 0.94 ** j));
+  worn.forEach((l, j) => {
+    const w = 0.94 ** j;
+    features(l, 0.033 * w);
+    if (!l.ids?.length) return;
+    for (const id of l.ids) {
+      const k = "wore " + id;
+      m[k] = clamp((m[k] || 0) + 0.14 * w, 0.8);
+      const local = l.activity + " · " + k;
+      m[local] = clamp((m[local] || 0) + 0.08 * w, 0.4);
+    }
+    const pair = "repeat " + key(l.ids);
+    m[pair] = clamp((m[pair] || 0) + 0.19 * w, 0.65);
+  });
   let ages = [0, 0];
   let weights = events.map(() => 0);
   for (let j = events.length - 1; j >= 0; j--) {
@@ -213,6 +232,14 @@ export function learn(events, logs = []) {
   for (let [j, e] of events.entries()) {
     let w = weights[j],
       add = (k, v, n = 4) => (m[k] = clamp((m[k] || 0) + v * w, n));
+    if (e.reason === "Swap") {
+      // A deliberate choice between two pieces is more informative than browsing.
+      add("item " + e.from, -0.8, 1.5);
+      add("item " + e.to, 0.8, 1.5);
+      features({ ...e, features: e.before }, -0.22 * w);
+      features(e, 0.22 * w);
+      continue;
+    }
     if (thermal(e)) {
       let t = e.reason === "Cold" ? 1 : e.reason === "Hot" ? -1 : 0;
       if (t && e.item) {
@@ -333,6 +360,61 @@ export function direction(x, y, threshold = 52) {
     return x < 0 ? "Cold" : "Hot";
   return null;
 }
+// Normalize free-text color names. Unknown colors carry no penalty.
+const hues = [
+  [
+    /black|white|ivory|charcoal|gr[ae]y|silver|cream|beige|tan\b|taupe|brown|camel|khaki|navy|denim|sand|oatmeal|chocolate/,
+    -1,
+  ],
+  [/burgundy|maroon|wine|crimson|red|scarlet/, 0],
+  [/orange|rust|terracotta|coral|peach/, 25],
+  [/yellow|gold|mustard/, 52],
+  [/olive|lime/, 85],
+  [/green|sage|mint|forest|emerald/, 135],
+  [/teal|turquoise|aqua/, 178],
+  [/blue|cobalt|indigo/, 220],
+  [/violet|purple|lavender|lilac/, 275],
+  [/pink|rose|fuchsia|magenta/, 330],
+];
+function hue(color) {
+  const text = String(color || "")
+    .trim()
+    .toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(text)) {
+    const [r, g, b] = text
+        .slice(1)
+        .match(/../g)
+        .map((v) => parseInt(v, 16)),
+      max = Math.max(r, g, b),
+      d = max - Math.min(r, g, b);
+    if (d < 30 || max < 50) return -1;
+    return (
+      (360 +
+        60 *
+          (max === r
+            ? (g - b) / d
+            : max === g
+              ? 2 + (b - r) / d
+              : 4 + (r - g) / d)) %
+      360
+    );
+  }
+  return hues.find(([re]) => re.test(text))?.[1];
+}
+export function harmony(colors) {
+  const tones = [...new Set(colors)].filter(Number.isFinite);
+  const accents = tones.filter((x) => x >= 0);
+  if (!accents.length) return 0;
+  let value = tones.includes(-1) ? 0.18 : 0;
+  for (let j = 0; j < accents.length; j++)
+    for (let k = 0; k < j; k++) {
+      const diff = Math.abs(accents[j] - accents[k]),
+        angle = Math.min(diff, 360 - diff);
+      value += angle < 55 ? 0.22 : angle >= 150 ? 0.13 : -0.53;
+    }
+  return clamp(value - Math.max(0, accents.length - 2) * 0.85, 1.8);
+}
+export const paletteScore = (colors) => harmony(colors.map(hue));
 export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   let m =
       s.model?.weights ||
@@ -394,6 +476,9 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     hot = target(w?.hot ?? 18, "Outside"),
     room = target(+c.room || 21, "Indoors"),
     wet = w?.rain >= 45 || w?.snow > 0;
+  const palette = new Map(
+    active.map((i) => [i, [hue(i.color), hue(i.second)]]),
+  );
   let score = new Map(),
     heat = (i) => Math.max(0, +i.heat + get("heat " + i.id)),
     recent = new Map(),
@@ -425,6 +510,8 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     score.set(
       i,
       get("item " + i.id) +
+        get("wore " + i.id) +
+        get(c.activity + " · wore " + i.id) +
         clamp(
           Object.entries(describe([i])).reduce((sum, [field, values]) => {
             let k = trait(field, values[0]);
@@ -449,8 +536,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   const lockedItems = active.filter((i) => locks.includes(i.id));
   if (new Set(lockedItems.map((i) => i.type)).size !== lockedItems.length)
     return [];
-  let cores = group("Dress").map((i) => [i]);
-  for (let a of group("Top")) for (let b of group("Bottom")) cores.push([a, b]);
+
   const removable = (i) =>
     ["Midlayer", "Coat", "Scarf", "Gloves", "Hat"].includes(i.type) &&
     c.carry !== "No";
@@ -471,12 +557,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       v += score.get(i);
       forms.push(+i.form);
       patterns += !!i.pattern && i.pattern !== "Solid";
-      for (let col of [i.color, i.second])
-        if (
-          col &&
-          !/black|white|gray|grey|beige|navy|cream|tan|brown|ivory/i.test(col)
-        )
-          colors.add(col.trim().toLowerCase());
+      for (const tone of palette.get(i)) colors.add(tone);
       if (i.type === "Shoes") boots = i.water === "Yes";
       else if (["Coat", "Midlayer", "Top", "Dress"].includes(i.type)) {
         protect ||= i.water === "Yes";
@@ -507,10 +588,15 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     if (a.filter((i) => i.fit === "Oversized").length > 1) v -= 0.5;
     v -=
       err * (c.tune === "Comfort" ? 5 : 3) +
-      Math.max(0, colors.size - 1) * 0.9 +
+      (a.some((i) => i.style === "Sport") &&
+      a.some((i) => i.style === "Business" || i.form >= 3)
+        ? 1.15
+        : 0) +
       Math.max(0, patterns - 1) * 1.2 +
       (Math.max(...forms) - Math.min(...forms)) * 0.65;
     v +=
+      harmony(colors) +
+      get("repeat " + k) +
       get("pair " + k) +
       get(c.activity + k) -
       3 * (recent.get(k) || 0) +
@@ -534,6 +620,23 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       ),
     };
   }
+  // Explicit replacements keep every other slot, including optional layers.
+  if (c.exact) {
+    const fixed = c.exact.map((id) => active.find((i) => i.id === id));
+    if (!fixed.length || fixed.some((i) => !i)) return [];
+    if (!c.swap) return [evaluate(fixed)];
+    const old = fixed.find((i) => i.id === c.swap);
+    if (!old) return [];
+    return group(old.type)
+      .filter((i) => !fixed.includes(i))
+      .map((i) => ({
+        ...evaluate(fixed.map((x) => (x === old ? i : x))),
+        replacement: i.id,
+      }))
+      .sort((a, b) => b.v - a.v);
+  }
+  let cores = group("Dress").map((i) => [i]);
+  for (let a of group("Top")) for (let b of group("Bottom")) cores.push([a, b]);
   // Keep a beam across garment slots to avoid an exponential wardrobe search.
   let beam = cores.filter((a) =>
     lockedItems.every(

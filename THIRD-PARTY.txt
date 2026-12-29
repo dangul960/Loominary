@@ -252,3 +252,10 @@ SOFTWARE.
 City names and centroids from GeoNames cities5000, https://download.geonames.org/export/dump/
 © GeoNames, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
 Reduced to names, rounded coordinates and populations for nearest-city estimates.
+
+garments.bin is a classifier trained for Loominary using Fashion-MNIST
+by Han Xiao, Kashif Rasul and Roland Vollgraf, Zalando Research (2017).
+https://github.com/zalandoresearch/fashion-mnist
+Dataset licensed CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+The classifier weights are released under the same license. Training used
+cropping, resizing, threshold variation, mirroring and paired shoe examples.

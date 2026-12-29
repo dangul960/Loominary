@@ -1,3 +1,87 @@
+// A 20x20 foreground crop, two dense ReLU layers and ten Fashion-MNIST classes.
+let model;
+async function classifier() {
+  model ??= fetch(new URL("./garments.bin", import.meta.url))
+    .then(async (response) => {
+      if (!response.ok) throw Error();
+      const data = new Float32Array(await response.arrayBuffer());
+      if (data.length !== 35366) throw Error();
+      return data;
+    })
+    .catch(() => {
+      model = null;
+      return null;
+    });
+  return model;
+}
+export function predictGarment(weights, input) {
+  let offset = 0;
+  for (const size of [80, 36, 10]) {
+    const output = new Float32Array(size);
+    for (const x of input)
+      for (let j = 0; j < size; j++) output[j] += x * weights[offset++];
+    for (let j = 0; j < size; j++) {
+      output[j] += weights[offset++];
+      if (size !== 10) output[j] = Math.max(0, output[j]);
+    }
+    input = output;
+  }
+  const peak = Math.max(...input),
+    probs = Array.from(input, (x) => Math.exp(x - peak));
+  const sum = probs.reduce((x, y) => x + y);
+  return probs.map((x) => x / sum);
+}
+function recognize(weights, out, left, top, dw, dh) {
+  if (!weights) return null;
+  const pixels = surface(20, 20),
+    k = 20 / Math.max(dw, dh),
+    w = Math.max(1, Math.round(k * dw)),
+    h = Math.max(1, Math.round(k * dh));
+  pixels.imageSmoothingQuality = "high";
+  pixels.drawImage(
+    out.canvas,
+    left,
+    top,
+    dw,
+    dh,
+    (20 - w) >> 1,
+    (20 - h) >> 1,
+    w,
+    h,
+  );
+  const rgba = pixels.getImageData(0, 0, 20, 20).data;
+  const x = Float32Array.from({ length: 400 }, (_, i) => {
+    const j = i * 4,
+      alpha = rgba[j + 3] / 255;
+    const luma =
+      (rgba[j] * 0.3 + rgba[j + 1] * 0.59 + rgba[j + 2] * 0.11) * alpha;
+    return alpha < 0.22 ? 0 : 0.58 + 0.42 * Math.min(1, luma / 190);
+  });
+  const p = predictGarment(weights, x);
+  if (!p.every(Number.isFinite)) return null;
+  const labels = [
+    ["Top", "tee", 76, "Relaxed", "Jersey"],
+    ["Bottom", "trousers", 49, "Classic", ""],
+    ["Top", "sweater", 23, "Relaxed", "Knit"],
+    ["Dress", "dress", 65, "", ""],
+    ["Coat", "coat", 12, "Classic", ""],
+    ["Shoes", "sandals", 90, "Relaxed", ""],
+    ["Top", "shirt", 58, "Classic", ""],
+    ["Shoes", "sneakers", null, "Sport", ""],
+    ["Accessory", "bag", null, "", ""],
+    ["Shoes", "boots", 24, "Classic", ""],
+  ];
+  const types = {};
+  labels.forEach(([type], j) => (types[type] = (types[type] || 0) + p[j]));
+  const [type, confidence] = Object.entries(types).sort(
+    (a, b) => b[1] - a[1],
+  )[0];
+  const j = p.indexOf(
+    Math.max(...p.map((v, i) => (labels[i][0] === type ? v : 0))),
+  );
+  const [, name, season, style, material] = labels[j];
+  return { type, confidence, name, season, style, material, prob: p[j] };
+}
 let worker,
   release,
   chain = Promise.resolve();
@@ -64,7 +148,10 @@ export async function isolate(file) {
     src.drawImage(img, 0, 0, w, h);
     small.drawImage(src.canvas, 0, 0, 320, 320);
     const rgb = small.getImageData(0, 0, 320, 320).data;
-    const prob = await predict(rgb.slice());
+    const [prob, weights] = await Promise.all([
+      predict(rgb.slice()),
+      classifier(),
+    ]);
     let lo = 1,
       hi = 0;
     for (let v of prob) {
@@ -168,10 +255,30 @@ export async function isolate(file) {
         dw * r,
         dh * r,
       );
-      let [red, green, blue, n] = [...bins.values()].sort(
-        (a, b) => b[3] - a[3],
-      )[0];
+      // Use the central tones of the fabric to suppress highlights and deep folds.
+      const entries = [...bins.values()].sort(
+        (a, b) => (a[0] + a[1] + a[2]) / a[3] - (b[0] + b[1] + b[2]) / b[3],
+      );
+      let red = 0,
+        green = 0,
+        blue = 0,
+        n = 0,
+        seen = 0;
+      const samples = Math.floor(count / 16);
+      for (const [r, g, b, size] of entries) {
+        const used = Math.max(
+          0,
+          Math.min(seen + size, samples * 0.85) -
+            Math.max(seen, samples * 0.25),
+        );
+        red += (used * r) / size;
+        green += (used * g) / size;
+        blue += (used * b) / size;
+        n += used;
+        seen += size;
+      }
       return {
+        guess: recognize(weights, out, left, top, dw, dh),
         src: canvas.canvas.toDataURL("image/jpeg", 0.91),
         color: closest(red / n, green / n, blue / n),
       };
@@ -227,6 +334,11 @@ export async function isolate(file) {
   }
 }
 function closest(r, g, b) {
+  if (r > 155 && r - b > 15 && r - g < 20 && g > b) return "Ivory";
+  if (r > 175 && Math.max(r, g, b) - Math.min(r, g, b) < 13) return "White";
+  if (r < 115 && r - b > 13 && g - b > 12 && Math.abs(r - g) < 10)
+    return "Olive";
+  if (r < 115 && r - b > 12 && r - g > 7) return "Brown";
   if (b < 100 && b - r > 15 && b - g > 9 && b > 1.35 * r) return "Navy";
   if (g - r > 19 && b - r > 19 && Math.abs(g - b) < 17 && g < 145)
     return "Teal";

@@ -1,4 +1,4 @@
-const v = "loominary-16",
+const v = "loominary-17",
   files = [
     "./",
     "index.html",
@@ -7,6 +7,7 @@ const v = "loominary-16",
     "engine.mjs",
     "cities.json",
     "cutout.mjs",
+    "garments.bin",
     "segment.mjs",
     "ort.wasm.bundle.min.mjs",
     "ort-wasm-simd-threaded.mjs",

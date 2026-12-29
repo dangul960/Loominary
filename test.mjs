@@ -411,3 +411,86 @@ test("partial forecasts skip missing humidity and require usable temperatures", 
   h.apparent_temperature = [12, 15];
   assert.equal(weather(h, day(), context).humidity, 80);
 });
+
+import { paletteScore } from "./engine.mjs";
+import { predictGarment } from "./cutout.mjs";
+import { readFileSync } from "node:fs";
+test("garment model is bundled and predicts a normalized distribution", () => {
+  const data = readFileSync(new URL("./garments.bin", import.meta.url));
+  assert.equal(data.length, 35366 * 4);
+  const p = predictGarment(
+    new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4),
+    new Float32Array(400).fill(0.7),
+  );
+  assert.equal(p.length, 10);
+  assert(Math.abs(p.reduce((a, b) => a + b) - 1) < 1e-6);
+});
+test("swaps replace one optional slot, keep the rest, and honor exclusions", () => {
+  const exact = ["tee", "pants", "shell", "boots"];
+  const choices = rank(s, { ...c, exact, swap: "shell" }, wx(10));
+  assert.equal(choices.length, 1);
+  assert.deepEqual(choices[0].ids, ["tee", "pants", "parka", "boots"]);
+  assert.deepEqual(
+    rank(s, { ...c, exact, swap: "shell" }, wx(10), [], ["parka"]),
+    [],
+  );
+  assert.deepEqual(rank(s, { ...c, exact, swap: "pants" }, wx(10)), []);
+});
+test("swaps transfer attribute preference and undo reconstructs neutral weights", () => {
+  const e = {
+    reason: "Swap",
+    ids: ["tee", "knit"],
+    from: "tee",
+    to: "knit",
+    before: { Color: ["Red"] },
+    features: { Color: ["Blue"] },
+    activity: "Office",
+  };
+  let m = learn([e]);
+  assert(m["item tee"] < 0 && m["item knit"] > 0);
+  assert(m["Color blue"] > 0 && m["Color red"] < 0);
+  assert(!m.sensitivity);
+  assert(!learn([])["item tee"]);
+  const state = {
+    ...fresh(),
+    items: [g("tee", "Top", 1), g("knit", "Top", 1), g("pants", "Bottom", 1)],
+    feedback: [e],
+  };
+  assert(best(20, state).ids.includes("knit"));
+});
+test("repeated wear reinforces choices gradually, within bounds and only when accepted", () => {
+  const wear = {
+    id: "w",
+    kind: "Worn",
+    date: day(-7),
+    ids: ["a"],
+    features: { Color: ["Blue"] },
+    activity: "Office",
+  };
+  const once = learn([], [wear]);
+  const many = learn([], Array(100).fill(wear));
+  assert(many["wore a"] > once["wore a"] && many["wore a"] <= 0.8);
+  assert(
+    !learn([{ log: "w", reason: "Style", worn: true, ids: ["a"] }], [wear])[
+      "wore a"
+    ],
+  );
+  assert(!learn([], [{ ...wear, kind: "Saved" }])["wore a"]);
+});
+test("color families, accents and complementary shades affect actual rankings", () => {
+  assert(paletteScore(["red", "orange"]) > paletteScore(["red", "green"]));
+  assert(
+    paletteScore(["navy", "red"]) > paletteScore(["red", "yellow", "blue"]),
+  );
+  assert(paletteScore(["#ff0000", "#00ffff"]) > 0);
+  assert.equal(paletteScore(["unknown", "black"]), 0);
+  const state = {
+    ...fresh(),
+    items: [
+      g("clash", "Top", 1, { color: "Green" }),
+      g("match", "Top", 1, { color: "Orange" }),
+      g("pants", "Bottom", 1, { color: "Red" }),
+    ],
+  };
+  assert(best(20, state).ids.includes("match"));
+});

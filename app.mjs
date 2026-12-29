@@ -910,11 +910,13 @@ function weatherSheet(w) {
   );
   bindHourly();
 }
-let change = null,
+let exact = null,
+  change = null,
   historyStack = [],
   showAnother = false,
   inFlight = false;
 function clearSession() {
+  exact = null;
   change = null;
   historyStack = [];
   seen = [];
@@ -977,7 +979,7 @@ function today() {
             false,
           );
           reset();
-          seen = [key(chosen.ids)];
+          seen = [];
           render();
         },
         "plain",
@@ -990,7 +992,11 @@ function today() {
       wearButtons(chosen)
     );
   }
-  let looks = rank(s, { ...c, change }, w, locks, skip, seen, date);
+  let looks = exact ? rank(s, { ...c, exact }, w, locks, skip, [], date) : [];
+  if (!looks.length) {
+    exact = null;
+    looks = rank(s, { ...c, change }, w, locks, skip, seen, date);
+  }
   shown = looks[0];
   let undo = historyStack.length
     ? btn(icon("undo"), undoSwipe, "plain undo", "Undo")
@@ -1101,6 +1107,7 @@ function options(r, c, w) {
       btn(
         "Show another",
         () => {
+          exact = null;
           seen.push(r.k);
           regen++;
           change = null;
@@ -1120,7 +1127,7 @@ function options(r, c, w) {
         () => record(r.ids, "Like"),
         "wide",
       ) +
-      (locks.length || skip.length || seen.length || tune
+      (exact || locks.length || skip.length || seen.length || tune
         ? btn(
             "Clear adjustments",
             () => {
@@ -1144,6 +1151,9 @@ async function undoSwipe() {
     false,
   );
   historyStack.pop();
+  exact = previous.exact;
+  locks = previous.locks;
+  showAnother = previous.showAnother;
   seen = previous.seen;
   tune = previous.tune;
   change = previous.change;
@@ -1166,7 +1176,16 @@ async function swipe(reason) {
   let r = shown,
     id = uid(),
     deck = $("#deck"),
-    old = { id, seen: [...seen], change, tune, regen };
+    old = {
+      id,
+      seen: [...seen],
+      change,
+      tune,
+      regen,
+      exact: r.ids,
+      locks,
+      showAnother,
+    };
   let coreIds = r.ids.filter((id) =>
     ["Top", "Bottom", "Dress", "Midlayer", "Coat"].includes(item(id).type),
   );
@@ -1199,6 +1218,7 @@ async function swipe(reason) {
     });
     await Promise.all([persisted, animation?.finished.catch(() => {})]);
     historyStack.push(old);
+    exact = null;
     seen.push(r.k);
     regen++;
     change = { reason, ids: r.ids };
@@ -1372,12 +1392,73 @@ function explain(r, c, w) {
   );
 }
 function piece(id, ids) {
-  let i = item(id);
+  const i = item(id);
+  const swaps = rank(
+    s,
+    { ...context(), exact: ids, swap: id },
+    getWeather(),
+    locks.filter((x) => x !== id),
+    skip,
+    [],
+    date,
+  );
+  async function choose(r) {
+    if (inFlight) return;
+    inFlight = true;
+    const event = uid(),
+      old = {
+        id: event,
+        seen: [...seen],
+        change,
+        tune,
+        regen,
+        exact: ids,
+        locks,
+        showAnother,
+      };
+    try {
+      await record([id, r.replacement], "Swap", null, {
+        id: event,
+        from: id,
+        to: r.replacement,
+        before: describe([i]),
+        features: describe([item(r.replacement)]),
+      });
+      historyStack.push(old);
+      locks = locks.filter((x) => x !== id);
+      exact = r.ids;
+      showAnother = true;
+      seen.push(key(ids));
+      regen++;
+      change = null;
+      go("Today");
+    } finally {
+      inFlight = false;
+    }
+  }
   sheet(
     i.name,
-    '<div class="mini">' +
-      pic(i) +
-      "</div>" +
+    (swaps.length
+      ? '<h3>Swap piece</h3><div class="grid swaps">' +
+        swaps
+          .map((r, n) => {
+            const next = item(r.replacement);
+            return btn(
+              pic(next) +
+                esc(next.name) +
+                (n === 0 ? "<br><small>Best match</small>" : ""),
+              () => choose(r),
+              "",
+              "Swap for " + next.name,
+            );
+          })
+          .join("") +
+        "</div>"
+      : '<div class="mini">' +
+        pic(i) +
+        "</div><p>No other matching " +
+        esc(i.type.toLowerCase()) +
+        " available.</p>") +
       btn(
         locks.includes(id) ? "Unlock" : "Lock piece",
         () => {
@@ -1388,23 +1469,12 @@ function piece(id, ids) {
           showAnother = true;
           go("Today");
         },
-        "wide primary",
+        "wide",
       ) +
       btn(
         "Exclude for now",
         () => {
           locks = locks.filter((x) => x !== id);
-          skip.push(id);
-          clearSession();
-          showAnother = true;
-          go("Today");
-        },
-        "wide",
-      ) +
-      btn(
-        "Swap piece",
-        () => {
-          locks = ids.filter((x) => x !== id);
           skip.push(id);
           clearSession();
           showAnother = true;
@@ -1532,20 +1602,27 @@ function edit(i = { type: "" }, queue = []) {
         )
         .join("") +
       "</div>" +
-      (i.id
-        ? "<details><summary>Style & dress code</summary>" +
-          fields(
-            sel("Style", "style", i.style || "", [
-              ["", "Automatic"],
-              ...style.slice(1),
-            ]),
-            sel("Dress code", "formOverride", i.formOverride || "", [
-              ["", "Automatic"],
-              ...forms,
-            ]),
-          ) +
-          "</details>"
-        : "") +
+      '<details id="attributes" ' +
+      (i.id ? "" : "hidden") +
+      "><summary>Style & fabric</summary>" +
+      input(
+        "Fabric (estimate)",
+        "material",
+        i.material || "",
+        "text",
+        'maxlength="60"',
+      ) +
+      fields(
+        sel("Style", "style", i.style || "", [
+          ["", "Automatic"],
+          ...style.slice(1),
+        ]),
+        sel("Dress code", "formOverride", i.formOverride || "", [
+          ["", "Automatic"],
+          ...forms,
+        ]),
+      ) +
+      "</details>" +
       (i.id
         ? btn(
             "Build around this piece",
@@ -1631,6 +1708,51 @@ function edit(i = { type: "" }, queue = []) {
     refine = form.querySelector("#refine"),
     submit = form.querySelector("button:not([type])"),
     cancel = form.querySelector("#cancelCut");
+  const category = el.namedItem("type"),
+    styleInput = el.namedItem("style"),
+    fabric = el.namedItem("material"),
+    attributes = $("#attributes");
+  const touched = new Set();
+  const initial = {
+    type: category.value,
+    style: styleInput.value,
+    material: fabric.value,
+    weatherMode: el.weatherMode.value,
+    season: el.season.value,
+  };
+  form.addEventListener("input", (event) => touched.add(event.target.name));
+  category.addEventListener("change", () => touched.add("type"));
+  function applyHints(guess) {
+    if (i.id) return;
+    const set = (key, value) => {
+      if (touched.has(key)) return;
+      if (key === "weatherMode" && !value) {
+        form
+          .querySelectorAll('[name="weatherMode"]')
+          .forEach((x) => (x.checked = false));
+        return;
+      }
+      el.namedItem(key).value = value;
+    };
+    if (!touched.has("type")) set("type", guess?.type || initial.type);
+    if (category.value !== guess?.type) guess = null;
+    set("style", guess?.style || initial.style);
+    set("material", guess?.material || initial.material);
+    if (!touched.has("weatherMode") && !touched.has("season")) {
+      set("season", guess?.season ?? initial.season);
+      set(
+        "weatherMode",
+        guess
+          ? guess.season == null
+            ? "any"
+            : "specific"
+          : initial.weatherMode,
+      );
+    }
+    showScale();
+    attributes.hidden = !guess && !styleInput.value && !fabric.value;
+  }
+  let suggestion = null;
   let colorHint = "",
     autoName = "";
   function state(text, loading = false, error = false) {
@@ -1644,6 +1766,8 @@ function edit(i = { type: "" }, queue = []) {
     version++;
     files = [];
     src = i.photo;
+    suggestion = null;
+    applyHints(null);
     preview.innerHTML = pic(i);
     refine.hidden = cancel.hidden = true;
     el.photos.value = el.camera.value = "";
@@ -1671,14 +1795,23 @@ function edit(i = { type: "" }, queue = []) {
         try {
           let result = cut.render();
           src = result.src;
+          suggestion = result.guess?.confidence >= 0.5 ? result.guess : null;
+          applyHints(suggestion);
           if (!el.color.value || el.color.value === colorHint)
             el.color.value = colorHint = result.color;
           if (!name.value || name.value === autoName)
-            name.value = autoName =
-              el.color.value + " " + el.namedItem("type").value.toLowerCase();
+            name.value = autoName = [
+              el.color.value,
+              suggestion?.type === category.value
+                ? suggestion.name
+                : category.value.toLowerCase(),
+            ]
+              .filter(Boolean)
+              .join(" ");
           preview.innerHTML = pic({ photo: src, cutout: true });
           state(
             "Background removed" +
+              (suggestion && !i.id ? " · Review estimates" : "") +
               (files.length > 1
                 ? " · " + (files.length - 1) + " more after saving"
                 : ""),
@@ -1719,12 +1852,26 @@ function edit(i = { type: "" }, queue = []) {
     start(list);
   };
   el.namedItem("type").onchange = (e) => {
-    if (
-      el.namedItem("name").value === autoName &&
-      autoName.startsWith(colorHint + " ")
-    )
-      el.namedItem("name").value = autoName =
-        colorHint + " " + e.target.value.toLowerCase();
+    applyHints(suggestion);
+    if (el.namedItem("name").value === autoName && src)
+      el.namedItem("name").value = autoName = [
+        el.color.value,
+        e.target.value.toLowerCase(),
+      ]
+        .filter(Boolean)
+        .join(" ");
+  };
+  el.color.oninput = () => {
+    const name = el.namedItem("name");
+    if (name.value === autoName && src)
+      name.value = autoName = [
+        el.color.value,
+        suggestion?.type === category.value
+          ? suggestion.name
+          : category.value.toLowerCase(),
+      ]
+        .filter(Boolean)
+        .join(" ");
   };
   if (!queue.length && i.photo && !i.cutout) {
     cancel.hidden = false;
@@ -2039,7 +2186,8 @@ function record(ids, reason, l, o = {}) {
         e.residual = actual - target;
     }
   } else delete e.zone;
-  if (e.swipe) return save((x) => x.feedback.push(e), "", false);
+  if (e.swipe || reason === "Swap")
+    return save((x) => x.feedback.push(e), "", false);
   return save(
     (x) => {
       x.feedback = x.feedback.filter((a) => {
@@ -2047,6 +2195,7 @@ function record(ids, reason, l, o = {}) {
           ? a.log === l.id
           : !a.worn && a.date === date && key(a.ids) === key(ids);
         return (
+          a.reason === "Swap" ||
           !same ||
           thermal(a) !== thermal(e) ||
           (thermal(e) && a.zone !== e.zone)
@@ -2105,7 +2254,8 @@ function personalSummary(m, c, w) {
     .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
     .slice(0, 4);
   const signals = s.feedback.filter((e) => e.worn).length,
-    impressions = s.feedback.length - signals;
+    swaps = s.feedback.filter((e) => e.reason === "Swap").length,
+    impressions = s.feedback.length - signals - swaps;
   if (
     !s.feedback.length &&
     !s.logs.some((l) => l.features && l.kind === "Worn")
@@ -2133,6 +2283,7 @@ function personalSummary(m, c, w) {
         [
           signals &&
             signals + (signals === 1 ? " wear rating" : " wear ratings"),
+          swaps && swaps + (swaps === 1 ? " swap" : " swaps"),
           impressions &&
             impressions +
               (impressions === 1 ? " first impression" : " first impressions"),
