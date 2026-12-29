@@ -1605,3 +1605,28 @@ dialog p {
     outline: none;
   }
 }
+
+/* A normal-flow header is invisible to WebKit's status-bar color sampling.
+   Keep an opaque, full-width fixed edge and reserve its space above main. */
+@media (max-width: 520px), (max-height: 520px) and (pointer: coarse) {
+  #frame {
+    --bar-top: calc(env(safe-area-inset-top, 0px) + 16px);
+    --bar-height: calc(var(--bar-top) + 48px);
+    padding-top: var(--bar-height);
+  }
+  #frame > header {
+    position: fixed;
+    inset: 0 0 auto;
+    width: 100%;
+    height: var(--bar-height);
+    padding: var(--bar-top) max(16px, (100% - 488px) / 2) 4px;
+    background-color: var(--canvas);
+    z-index: 4;
+  }
+}
+@media (max-height: 640px) and (max-width: 520px),
+       (max-height: 520px) and (pointer: coarse) {
+  #frame {
+    --bar-top: calc(env(safe-area-inset-top, 0px) + 8px);
+  }
+}
