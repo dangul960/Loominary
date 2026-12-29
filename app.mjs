@@ -2341,17 +2341,30 @@ function showPrefs() {
   prefs.scrollTop = pos;
   bindBackups();
 }
-prefs.addEventListener("click", (e) => {
-  if (e.target !== prefs) return;
-  const r = prefs.getBoundingClientRect();
-  if (
-    e.clientX < r.left ||
-    e.clientX > r.right ||
-    e.clientY < r.top ||
-    e.clientY > r.bottom
-  )
-    prefs.close();
-});
+// Only dismiss the top dialog when the entire tap lands on its backdrop.
+for (const dialog of [modal, prefs]) {
+  let startedOutside = false;
+  function outside(e) {
+    if (e.target !== dialog) return false;
+    const r = dialog.getBoundingClientRect();
+    return (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    );
+  }
+  dialog.addEventListener("pointerdown", (e) => {
+    startedOutside = e.isPrimary && outside(e);
+  });
+  dialog.addEventListener("pointercancel", () => {
+    startedOutside = false;
+  });
+  dialog.addEventListener("click", (e) => {
+    if (startedOutside && outside(e)) dialog.close();
+    startedOutside = false;
+  });
+}
 function render() {
   actions = [];
   $("header").innerHTML =

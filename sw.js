@@ -1,4 +1,4 @@
-const v = "loominary-4",
+const v = "loominary-5",
   files = [
     "./",
     "index.html",
