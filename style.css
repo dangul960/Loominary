@@ -1202,7 +1202,7 @@ body {
 #frame > nav {
   position: static;
   transform: none;
-  padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+  padding: 6px 8px calc(16px + env(safe-area-inset-bottom, 0px));
   background: var(--canvas);
   border: 0;
   box-shadow: none;
@@ -1226,7 +1226,7 @@ dialog .grid {
   height: clamp(
     140px,
     calc(
-      100dvh - 560px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+      100dvh - 570px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
     ),
     360px
   );
@@ -1539,7 +1539,7 @@ dialog::backdrop {
   #frame .flat {
     height: clamp(
       135px,
-      calc(100dvh - 515px - env(safe-area-inset-bottom)),
+      calc(100dvh - 525px - env(safe-area-inset-bottom)),
       220px
     );
   }
@@ -1549,7 +1549,7 @@ dialog::backdrop {
 }
 @media (max-height: 640px) {
   #frame .flat {
-    height: clamp(108px, calc(100dvh - 459px), 160px);
+    height: clamp(108px, calc(100dvh - 469px), 160px);
   }
   #frame > header {
     padding-block: 8px 2px;
