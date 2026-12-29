@@ -310,6 +310,14 @@ function sample() {
   }));
   return a;
 }
+function convertOldPlans(profile) {
+  for (const record of profile.logs) {
+    if (record.kind === "Planned") {
+      record.kind = "Saved";
+      record.date = day();
+    }
+  }
+}
 async function load(mode) {
   if (busy) return;
   demo = mode;
@@ -318,6 +326,7 @@ async function load(mode) {
   lastFix = 0;
   request++;
   s = migrate((await read()) || (demo ? sample() : fresh()));
+  convertOldPlans(s);
   s.items.forEach((i) => (i.status = "Ready"));
   s.model = fitModel(s);
   reset();
@@ -339,7 +348,7 @@ const forecast = (loc) =>
       loc.latitude +
       "&longitude=" +
       loc.longitude +
-      "&timezone=auto&forecast_days=14&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,relative_humidity_2m,snowfall",
+      "&timezone=auto&forecast_days=2&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,relative_humidity_2m,snowfall",
   );
 let locationIssue = "",
   lastFix = 0;
@@ -405,7 +414,7 @@ async function refresh(force = false, enable = false) {
       } catch (err) {
         if (id !== request) return;
         locationIssue = err.message;
-        if (force && enable && !modal.open) locationSheet(false, err.message);
+        if (force && enable && !modal.open) locationSheet(err.message);
         return;
       }
       if (id !== request) return;
@@ -465,7 +474,7 @@ async function forgetLocation() {
     x.prefs.manual = true;
   });
 }
-function locationSheet(trip, issue = "") {
+function locationSheet(issue = "") {
   sheet(
     "Find a city",
     (issue
@@ -473,7 +482,7 @@ function locationSheet(trip, issue = "") {
         esc(issue) +
         " Choose a city or enable location in browser settings.</p>"
       : "") +
-      (!trip && !demo
+      (!demo
         ? btn("Use my location", useLocation, "wide") +
           (s.prefs.loc ? btn("Clear location", forgetLocation, "wide") : "")
         : "") +
@@ -496,7 +505,7 @@ function locationSheet(trip, issue = "") {
                   latitude: l.latitude,
                   longitude: l.longitude,
                 };
-                if (trip) return packing(loc);
+
                 request++;
                 loading = false;
                 locationIssue = "";
@@ -547,28 +556,19 @@ function adjust(which) {
     : context();
   sheet(
     which || "Day details",
-    (which
-      ? ""
-      : input(
-          "Plan for",
-          "date",
-          date,
-          "date",
-          'required min="' + day() + '" max="' + day(13) + '"',
-        )) +
-      fields(
-        sel("Occasion", "activity", c.activity, [
-          "Everyday",
-          "Office",
-          "Exercise",
-          "Dinner",
-          "Travel",
-          "Event",
-        ]),
-        sel("Mostly", "exposure", c.exposure, ["Mixed", "Indoors", "Outside"]),
-        sel("Style level", "form", c.form, forms),
-        sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
-      ) +
+    fields(
+      sel("Occasion", "activity", c.activity, [
+        "Everyday",
+        "Office",
+        "Exercise",
+        "Dinner",
+        "Travel",
+        "Event",
+      ]),
+      sel("Mostly", "exposure", c.exposure, ["Mixed", "Indoors", "Outside"]),
+      sel("Style level", "form", c.form, forms),
+      sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
+    ) +
       "<details><summary>Timing & restrictions</summary>" +
       fields(
         sel(
@@ -606,13 +606,13 @@ function adjust(which) {
       (which
         ? ""
         : sel("Remember for", "scope", "date", [
-            ["date", "This date"],
+            ["date", "Today"],
             ["routine", "This weekday or weekend routine"],
           ])),
     async (o) => {
       if (+o.start > +o.end) throw Error("Return must follow departure.");
       o.room = cel(o.room);
-      let d = o.date || date,
+      let d = day(),
         k = which || (o.scope === "routine" ? weekend(d) : d);
       delete o.date;
       delete o.scope;
@@ -691,6 +691,112 @@ function sky(w) {
     "Weather and location",
   );
 }
+function hourlyChart() {
+  const h = s.cache?.h;
+  const rows = demo
+    ? Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        t: 15 + 4 * Math.cos(((hour - 15) * Math.PI) / 12),
+        p: hour < 9 ? 10 : hour < 14 ? 5 : 0,
+      }))
+    : (h?.time || []).flatMap((stamp, i) =>
+        stamp.slice(0, 10) === date
+          ? [
+              {
+                hour: +stamp.slice(11, 13),
+                t: h.temperature_2m?.[i],
+                p: h.precipitation_probability?.[i],
+              },
+            ]
+          : [],
+      );
+  const temps = rows
+    .map((r) => r.t)
+    .filter(Number.isFinite)
+    .map(f);
+  if (!temps.length) return "";
+  const low = Math.min(...temps) - 1,
+    high = Math.max(...temps) + 1;
+  const x = (i) => 34 + (238 * i) / Math.max(1, rows.length - 1);
+  const y = (t) => 138 - (108 * (f(t) - low)) / (high - low);
+  const time = (n) => (n % 12 || 12) + (n < 12 ? "am" : "pm");
+  const label = (r) =>
+    time(r.hour) +
+    " · " +
+    (Number.isFinite(r.t) ? temp(r.t) : "—") +
+    " · " +
+    (Number.isFinite(r.p) ? r.p + "% precip." : "—");
+  let path = "",
+    bars = "",
+    ticks = "";
+  rows.forEach(({ hour, t, p }, i) => {
+    if (Number.isFinite(t))
+      path +=
+        (i && Number.isFinite(rows[i - 1].t) ? "L" : "M") + x(i) + " " + y(t);
+    if (Number.isFinite(p))
+      bars +=
+        '<rect x="' +
+        (x(i) - 3.5) +
+        '" y="' +
+        (138 - 1.08 * p) +
+        '" width="7" height="' +
+        1.08 * p +
+        '" fill="var(--rain)" rx="2"/>';
+    if (hour % 6 === 0 || i === rows.length - 1)
+      ticks +=
+        '<text x="' +
+        x(i) +
+        '" y="156" text-anchor="middle">' +
+        time(hour) +
+        "</text>";
+  });
+  return (
+    '<section class="hourly"><div class="row"><b>Temperature</b><b>Precipitation chance</b></div><svg viewBox="0 0 316 164" aria-hidden="true">' +
+    [0, 0.5, 1]
+      .map(
+        (a) =>
+          '<g transform="translate(0 ' +
+          (138 - a * 108) +
+          ')"><path d="M28 0H278" stroke="var(--stroke)"/><text x="24" y="4" text-anchor="end">' +
+          Math.round(low + (high - low) * a) +
+          '°</text><text x="282" y="4">' +
+          100 * a +
+          "%</text></g>",
+      )
+      .join("") +
+    bars +
+    '<path d="' +
+    path +
+    '" fill="none" stroke="var(--active)" stroke-width="3" stroke-linejoin="round"/>' +
+    ticks +
+    '<path id="cursor" d="M0 18V138" stroke="currentColor" stroke-dasharray="3 3"/></svg><input aria-label="Hour of day" type="range" min="0" max="' +
+    (rows.length - 1) +
+    '" value="' +
+    Math.max(
+      0,
+      rows.findIndex((r) => r.hour === new Date().getHours()),
+    ) +
+    '" data-labels="' +
+    esc(JSON.stringify(rows.map(label))) +
+    '"><output></output></section>'
+  );
+}
+function bindHourly() {
+  const slider = modal.querySelector(".hourly input");
+  if (!slider) return;
+  const labels = JSON.parse(slider.dataset.labels);
+  const update = () => {
+    const i = +slider.value;
+    slider.nextElementSibling.textContent = labels[i];
+    slider.setAttribute("aria-valuetext", labels[i]);
+    $("#cursor").setAttribute(
+      "transform",
+      "translate(" + (34 + (238 * i) / Math.max(1, labels.length - 1)) + " 0)",
+    );
+  };
+  slider.oninput = update;
+  update();
+}
 function weatherSheet(w) {
   const loc = s.prefs.loc;
   sheet(
@@ -709,7 +815,7 @@ function weatherSheet(w) {
         (s.prefs.unit === "F" ? " mph" : " km/h") +
         " wind</p>"
       : "") +
-      (date !== day() ? "<p>Forecasts may change.</p>" : "") +
+      (w ? hourlyChart() : "") +
       (demo
         ? "<p>Exit the demo for local weather.</p>"
         : (locationIssue
@@ -733,6 +839,7 @@ function weatherSheet(w) {
             : "") +
           btn("Choose city", () => locationSheet(), "wide")),
   );
+  bindHourly();
 }
 let change = null,
   historyStack = [],
@@ -777,20 +884,12 @@ function today() {
       btn("Explore sample wardrobe", () => load(true), "plain wide") +
       "</section>"
     );
-  const chosen =
-    s.logs.find((l) => l.date === date && l.kind === "Worn") ||
-    s.logs.find(
-      (l) =>
-        l.date === date &&
-        l.kind === "Planned" &&
-        l.ids.every((id) => item(id)?.status === "Ready"),
-    );
+  const chosen = s.logs.find((l) => l.date === date && l.kind === "Worn");
   if (chosen && !showAnother) {
-    const worn = chosen.kind === "Worn";
     return (
       head +
       '<article class="look"><div class="row"><h2>' +
-      (worn ? "Wearing today" : "Planned look") +
+      "Wearing today" +
       "</h2>" +
       btn(
         "Change",
@@ -808,19 +907,11 @@ function today() {
       "</p><small>" +
       checkSummary(chosen) +
       "</small></article>" +
-      (worn
-        ? btn(
-            "How did it feel?",
-            () => feedback(chosen.ids, chosen),
-            "primary wide",
-          )
-        : date === day()
-          ? btn(
-              "Wear this",
-              () => log(chosen.ids, "Worn", false, date, chosen),
-              "primary wide",
-            )
-          : btn("Edit plan", () => builder(chosen.ids, chosen), "primary wide"))
+      btn(
+        "How did it feel?",
+        () => feedback(chosen.ids, chosen),
+        "primary wide",
+      )
     );
   }
   let looks = rank(s, { ...c, change }, w, locks, skip, seen, date);
@@ -884,9 +975,6 @@ function card(r, c, w, undo) {
   const saved = s.logs.find((l) => l.kind === "Saved" && key(l.ids) === r.k);
   const label =
     r.notice || (change?.reason === "Style" ? "New style" : "Your outfit");
-  const warning = r.warnings
-    .filter((x) => x !== "Weather unavailable")
-    .join(" · ");
   return (
     '<article class="look" id="deck" tabindex="0" aria-label="Recommended outfit. Left for too cold, right for too hot, down for not my style.">' +
     '<div class="row"><h2>' +
@@ -911,7 +999,6 @@ function card(r, c, w, undo) {
     '<div class="caption">' +
     names(r.ids) +
     "</div>" +
-    (warning ? '<small class="warn">' + esc(warning) + "</small>" : "") +
     '<span id="motion" aria-hidden="true"></span></article>' +
     '<div class="gestures">' +
     btn("← Too cold", () => swipe("Cold"), "plain") +
@@ -919,13 +1006,9 @@ function card(r, c, w, undo) {
     btn("Too hot →", () => swipe("Hot"), "plain") +
     "</div>" +
     btn(
-      icon("check") + (date === day() ? "Wear this" : "Plan look"),
+      icon("check") + "Wear this",
       async () => {
-        const kind = date === day() ? "Worn" : "Planned";
-        let existing = s.logs.find(
-          (l) => l.date === date && l.kind === "Planned",
-        );
-        await log(r.ids, kind, true, date, existing);
+        await log(r.ids, "Worn", true, day());
         clearSession();
         render();
       },
@@ -1342,6 +1425,23 @@ function edit(i = { type: "" }, queue = []) {
         ),
       ) +
       "</details>" +
+      '<div class="resistance">' +
+      [
+        ["water", "Water resistant"],
+        ["wind", "Wind resistant"],
+      ]
+        .map(
+          ([k, label]) =>
+            '<label><input type="checkbox" name="' +
+            k +
+            '" value="Yes" ' +
+            (i[k] === "Yes" ? "checked" : "") +
+            ">" +
+            label +
+            "</label>",
+        )
+        .join("") +
+      "</div>" +
       (i.id
         ? btn(
             "Build around this piece",
@@ -1379,6 +1479,8 @@ function edit(i = { type: "" }, queue = []) {
         id: i.id || uid(),
         photo: src,
         cutout: src !== i.photo ? true : i.cutout,
+        water: o.water || "No",
+        wind: o.wind || "No",
         status: "Ready",
         form: i.form || "1",
         heat: i.type === o.type ? i.heat : heats[types.indexOf(o.type)],
@@ -1589,7 +1691,7 @@ function tiles() {
   let list = s.items.filter(
     (i) =>
       (filter === "All" || i.type === filter) &&
-      [i.name, i.sub, i.color, i.style, i.material, i.notes]
+      [i.name, i.sub, i.color, i.style, i.material]
         .join(" ")
         .toLowerCase()
         .includes(search.toLowerCase()),
@@ -1622,7 +1724,7 @@ const toggle = (a, id) =>
   a.includes(id) ? a.filter((x) => x !== id) : [...a, id];
 function log(ids, kind, suggested = false, d = date, prior) {
   if (kind === "Worn" && d > day()) throw Error("Choose today or earlier.");
-  if (kind === "Planned" && d < day()) throw Error("Choose today or later.");
+
   if (!ids.length) throw Error("Choose at least one piece.");
   if (
     kind === "Saved" &&
@@ -1664,28 +1766,20 @@ function log(ids, kind, suggested = false, d = date, prior) {
       }
       x.logs.unshift(l);
     },
-    kind === "Worn"
-      ? "Wear confirmed"
-      : kind === "Saved"
-        ? "Saved to favorites"
-        : "Look planned",
+    kind === "Worn" ? "Wear confirmed" : "Saved to favorites",
   );
 }
 function builder(ids = [], prior) {
   sheet(
     prior ? "Edit outfit" : "Build an outfit",
-    fields(
-      input("Date", "date", prior?.date || date, "date", "required"),
-      sel("Action", "kind", prior?.kind || "", [
-        ["", "Choose action"],
-        "Saved",
-        "Worn",
-        "Planned",
-      ]),
-    ) + '<p id="chosen"></p><div class="grid" id="picker"></div>',
+    sel("Action", "kind", prior?.kind || "", [
+      ["", "Choose action"],
+      "Saved",
+      "Worn",
+    ]) + '<p id="chosen"></p><div class="grid" id="picker"></div>',
     (o) => {
       if (!o.kind) throw Error("Choose an action.");
-      return log(ids, o.kind, false, o.date, prior);
+      return log(ids, o.kind, false, prior?.date || day(), prior);
     },
     "Save outfit",
   );
@@ -1838,7 +1932,6 @@ function feedback(ids, l) {
         ["", "Whole outfit"],
         ...ids.map((id) => [id, item(id).name]),
       ]) +
-      input("Notes", "notes") +
       (l
         ? '<button class="wide primary" type="submit">Save detail</button></details>'
         : ""),
@@ -1896,7 +1989,7 @@ function outfits() {
     '<div class="row"><h1>Outfits</h1>' +
     btn(icon("plus"), () => builder(), "plain round", "Build") +
     '</div><div class="scroll">' +
-    ["All", "Saved", "Planned", "Worn"]
+    ["All", "Saved", "Worn"]
       .map((k) =>
         btn(
           k,
@@ -1909,7 +2002,6 @@ function outfits() {
       )
       .join("") +
     "</div>" +
-    btn("Plan a trip", () => locationSheet(true), "plain") +
     (logs
       .map(
         (l) =>
@@ -1944,69 +2036,7 @@ function outfits() {
           ) +
           "</div></section>",
       )
-      .join("") ||
-      "<p>Save a favorite, plan a look or confirm a wear to see it here.</p>")
-  );
-}
-async function packing(loc) {
-  let h = (await forecast(loc)).hourly;
-  sheet(
-    loc.name,
-    input(
-      "Departure",
-      "d",
-      day(),
-      "date",
-      'min="' + day() + '" max="' + day(13) + '" required',
-    ) +
-      fields(
-        input("Days", "n", 3, "number", "min=1 max=14 required"),
-        input("Piece limit", "limit", 10, "number", "min=1 max=60 required"),
-      ),
-    (o) => {
-      let bag = new Set(),
-        rows = [],
-        virtual = { ...s, logs: [...s.logs] };
-      for (let n = 0; n < +o.n; n++) {
-        let d = day(
-            Math.round((Date.parse(o.d) - Date.parse(day())) / 86400000) + n,
-          ),
-          c = context(d),
-          w = weather(h, d, c);
-        if (!w) throw Error("Trip extends beyond available forecasts.");
-        let r = rank(virtual, c, w, [], [], [], d).find(
-          (a) => new Set([...bag, ...a.ids]).size <= +o.limit,
-        );
-        if (r) {
-          r.ids.forEach((id) => bag.add(id));
-          virtual.logs.push({ ids: r.ids, date: d, kind: "Worn" });
-        }
-        rows.push(
-          "<p>" +
-            d +
-            " · " +
-            temp(w.low) +
-            "–" +
-            temp(w.high) +
-            "<br>" +
-            (r
-              ? names(r.ids) + " " + r.warnings.join(", ")
-              : "No match within limit") +
-            "</p>",
-        );
-      }
-      sheet(
-        "Pack for " + loc.name,
-        "<b>" +
-          bag.size +
-          " pieces</b><p>" +
-          names([...bag]) +
-          "</p>" +
-          rows.join("") +
-          "<small>Forecast may change.</small>",
-      );
-    },
-    "Build packing list",
+      .join("") || "<p>Save a favorite or confirm a wear to see it here.</p>")
   );
 }
 function rate(n, d) {
@@ -2133,7 +2163,6 @@ function insights() {
           " · " +
           names(e.ids) +
           " " +
-          esc(e.notes) +
           btn(
             "Undo",
             () =>
@@ -2148,19 +2177,11 @@ function insights() {
       .join("") +
     "</details><details><summary>Recurring wardrobe gaps</summary><p>" +
     (repeated || "No repeated gaps across three forecast days yet.") +
-    "</p></details><details><summary>Utilization & cost per wear</summary>" +
+    "</p></details><details><summary>Wears by piece</summary>" +
     s.items
       .map((i) => {
         let n = worn.filter((l) => l.ids.includes(i.id)).length;
-        return (
-          "<p>" +
-          esc(i.name) +
-          " · " +
-          n +
-          " wears " +
-          (n && i.price ? " · $" + (i.price / n).toFixed(2) : "") +
-          "</p>"
-        );
+        return "<p>" + esc(i.name) + " · " + n + " wears" + "</p>";
       })
       .join("") +
     "</details></details>"
@@ -2186,6 +2207,7 @@ async function restore(file) {
   if (o.app !== "Loominary" || o.demo !== demo)
     throw Error("Backup does not match this profile.");
   let data = migrate(o.data);
+  convertOldPlans(data);
   data.items.forEach((i) => (i.status = "Ready"));
   if (!demo && data.items.some((i) => i.tile != null))
     throw Error("Sample pieces cannot be restored here.");
