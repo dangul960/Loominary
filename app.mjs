@@ -1,0 +1,1746 @@
+import {
+  types,
+  key,
+  day,
+  fresh,
+  migrate,
+  rank,
+  learn,
+  weather,
+} from "./engine.mjs";
+const $ = (s) => document.querySelector(s),
+  main = $("main"),
+  modal = $("dialog"),
+  uid = () => crypto.randomUUID();
+const esc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (x) => "&#" + x.charCodeAt(0) + ";");
+const paths = {
+  Today:
+    "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2M19 2v5m-2.5-2.5h5",
+  Wardrobe: "M9 7a3 3 0 1 1 4 3q-1 0-1 2L2 18v1h20v-1l-10-6",
+  Outfits: "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
+  Insights: "M4 20V10m8 10V4m8 16v-7",
+  Settings:
+    "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  heart: "M12 21L3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z",
+  plus: "M12 4v16M4 12h16",
+  check: "M4 12l5 5L20 6",
+  reload: "M20 10a8 8 0 1 0-1 7M20 4v6h-6",
+  close: "M5 5l14 14M19 5L5 19",
+  calendar: "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16",
+};
+const icon = (n) =>
+  '<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+  paths[n] +
+  '"/></svg>';
+let actions = [],
+  shown = null,
+  brief = "";
+function btn(label, fn, cls = "", title = "") {
+  let id = actions.push(fn) - 1;
+  return (
+    '<button type="button" class="' +
+    cls +
+    '" data-i="' +
+    id +
+    '" ' +
+    (title ? 'aria-label="' + esc(title) + '"' : "") +
+    ">" +
+    label +
+    "</button>"
+  );
+}
+document.onclick = async (e) => {
+  let b = e.target.closest("button[data-i]");
+  if (b && !b.disabled) {
+    b.disabled = true;
+    try {
+      await actions[b.dataset.i]();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      b.disabled = false;
+    }
+  }
+};
+let timer;
+function toast(t) {
+  clearTimeout(timer);
+  $("#toast").textContent = t;
+  timer = setTimeout(() => ($("#toast").textContent = ""), 3200);
+}
+const input = (label, k, v = "", type = "text", attr = "") =>
+  "<label>" +
+  label +
+  '<input name="' +
+  k +
+  '" type="' +
+  type +
+  '" value="' +
+  esc(v) +
+  '" ' +
+  attr +
+  "></label>";
+const sel = (label, k, v, arr) =>
+  "<label>" +
+  label +
+  '<select name="' +
+  k +
+  '">' +
+  arr
+    .map((x) => {
+      let [a, b] = Array.isArray(x) ? x : [x, x];
+      return (
+        '<option value="' +
+        esc(a) +
+        '" ' +
+        (String(a) === String(v) ? "selected" : "") +
+        ">" +
+        esc(b) +
+        "</option>"
+      );
+    })
+    .join("") +
+  "</select></label>";
+const fields = (...a) => '<div class="fields">' + a.join("") + "</div>";
+function sheet(title, body, save, caption = "Save") {
+  modal.innerHTML =
+    '<div class="row"><h2>' +
+    esc(title) +
+    "</h2>" +
+    btn(icon("close"), () => modal.close(), "plain", "Close") +
+    "</div><form>" +
+    body +
+    (save ? '<button class="wide primary">' + caption + "</button>" : "") +
+    "</form>";
+  modal.querySelector("form").onsubmit = async (e) => {
+    e.preventDefault();
+    let b = e.submitter;
+    if (b) b.disabled = true;
+    try {
+      await save?.(Object.fromEntries(new FormData(e.target)));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      if (b) b.disabled = false;
+    }
+  };
+  modal.showModal();
+  modal.scrollTop = 0;
+}
+let db,
+  s,
+  demo = false,
+  tab = "Today",
+  date = day(),
+  locks = [],
+  skip = [],
+  seen = [],
+  regen = 0,
+  tune = "",
+  busy = false,
+  search = "",
+  filter = "All",
+  status = "All",
+  selecting = false,
+  selected = [],
+  section = "All",
+  request = 0;
+const item = (id) => s.items.find((i) => i.id === id),
+  names = (ids) => ids.map((id) => esc(item(id)?.name)).join(" · ");
+const weekend = (d) =>
+  [0, 6].includes(new Date(d + "T12:00").getDay()) ? "Weekend" : "Weekday";
+const context = (d = date) => ({
+  activity: "Everyday",
+  exposure: "Mixed",
+  room: 21,
+  start: 8,
+  end: 18,
+  walk: 0,
+  form: 1,
+  carry: "Yes",
+  code: 0,
+  ...s.contexts[weekend(d)],
+  ...s.contexts[d],
+  ...(["Casual", "Formal"].includes(tune)
+    ? { form: tune === "Casual" ? 1 : 3 }
+    : {}),
+  tune,
+});
+const f = (x) =>
+  s.prefs.unit === "F" ? Math.round(x * 1.8 + 32) : Math.round(x);
+const cel = (x) =>
+  x === ""
+    ? ""
+    : s.prefs.unit === "F"
+      ? Math.round(((x - 32) / 1.8) * 10) / 10
+      : +x;
+const temp = (x) => f(x) + "°" + s.prefs.unit;
+const ready = () => s.items.filter((i) => i.status === "Ready");
+function reset() {
+  brief = "";
+  seen = [];
+  regen = 0;
+  locks = [];
+  skip = [];
+  tune = "";
+}
+function go(t) {
+  tab = t;
+  selecting = false;
+  selected = [];
+  modal.close();
+  render();
+  scrollTo(0, 0);
+}
+function read() {
+  return new Promise((ok, no) => {
+    let r = db
+      .transaction("store")
+      .objectStore("store")
+      .get(demo ? "demo" : "real");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+}
+async function save(fn, msg, redraw = true) {
+  if (busy) throw Error("Saving, try again in a moment.");
+  busy = true;
+  try {
+    let next = structuredClone(s);
+    fn(next);
+    next.rev = (s.rev || 0) + 1;
+    migrate(next);
+    await new Promise((ok, no) => {
+      let tx = db.transaction("store", "readwrite"),
+        st = tx.objectStore("store"),
+        k = demo ? "demo" : "real",
+        r = st.get(k);
+      r.onsuccess = () => {
+        if ((r.result?.rev || 0) !== (s.rev || 0)) tx.abort();
+        else st.put(next, k);
+      };
+      tx.oncomplete = ok;
+      tx.onabort = () =>
+        no(
+          Error(
+            tx.error?.name === "QuotaExceededError"
+              ? "Storage full. Export a backup and free space."
+              : "Save failed. Another tab may have changed your data. Reload before continuing.",
+          ),
+        );
+    });
+    s = next;
+    if (redraw) {
+      modal.close();
+      queueMicrotask(render);
+    }
+    if (msg) toast(msg);
+  } finally {
+    busy = false;
+  }
+}
+const heats = [1, 1, 2, 2, 3, 0.4, 0.5, 0.5, 0.3, 0, 0];
+function sample() {
+  let a = fresh();
+  a.items = [
+    "Navy crewneck",
+    "Cable knit",
+    "Oxford shirt",
+    "Chinos",
+    "Indigo jeans",
+    "Wool trousers",
+    "Leather sneakers",
+    "Chelsea boots",
+    "Rain jacket",
+  ].map((name, j) => ({
+    name,
+    id: "g" + j,
+    tile: j,
+    type: types[[0, 0, 0, 1, 1, 1, 5, 5, 4][j]],
+    heat: [1.8, 2.3, 1, 1, 0.95, 1.4, 0.3, 0.6, 1.5][j],
+    color: [
+      "Navy",
+      "Ivory",
+      "Blue",
+      "Tan",
+      "Navy",
+      "Gray",
+      "White",
+      "Brown",
+      "Olive",
+    ][j],
+    form: [1, 2, 2, 2, 1, 3, 1, 2, 1][j],
+    status: "Ready",
+    water: j >= 7 ? "Yes" : "No",
+    wind: j === 8 ? "Yes" : "No",
+  }));
+  return a;
+}
+async function load(mode) {
+  if (busy) return;
+  demo = mode;
+  request++;
+  s = migrate((await read()) || (demo ? sample() : fresh()));
+  reset();
+  date = day();
+  search = "";
+  filter = status = section = "All";
+  go("Today");
+  refresh();
+}
+async function json(url) {
+  let r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw Error("Weather service unavailable");
+  return r.json();
+}
+let loading = false;
+const forecast = (loc) =>
+  json(
+    "https://api.open-meteo.com/v1/forecast?latitude=" +
+      loc.latitude +
+      "&longitude=" +
+      loc.longitude +
+      "&timezone=auto&forecast_days=14&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,relative_humidity_2m,snowfall",
+  );
+async function refresh(force = false) {
+  let loc = s.prefs.loc,
+    id = ++request;
+  loading = false;
+  if (demo || !loc || (!force && Date.now() - s.cache?.at < 3600000)) return;
+  loading = true;
+  if (!modal.open && tab === "Today") render();
+  try {
+    let data = await forecast(loc);
+    if (id !== request) return;
+    if (!data.hourly?.time?.length || busy) throw Error();
+    await save(
+      (x) => (x.cache = { h: data.hourly, at: Date.now() }),
+      "",
+      false,
+    );
+  } catch {
+    if (id === request) toast("Forecast unavailable. Check your connection.");
+  } finally {
+    if (id === request) {
+      loading = false;
+      if (!modal.open && tab === "Today") render();
+    }
+  }
+}
+function locationSheet(trip) {
+  sheet(
+    "Find a city",
+    input("City or postal code", "q", "", "text", "required") +
+      "<p>Searches and coordinates go to Open-Meteo. Photos stay here.</p>",
+    async (o) => {
+      let data = await json(
+        "https://geocoding-api.open-meteo.com/v1/search?count=7&name=" +
+          encodeURIComponent(o.q),
+      );
+      if (!data.results) throw Error("No match. Try a nearby city.");
+      sheet(
+        "Choose location",
+        data.results
+          .map((l) =>
+            btn(
+              esc([l.name, l.admin1, l.country].filter(Boolean).join(", ")),
+              async () => {
+                let loc = {
+                  name: l.name,
+                  latitude: l.latitude,
+                  longitude: l.longitude,
+                };
+                if (trip) return packing(loc);
+                request++;
+                await save((x) => {
+                  x.prefs.loc = loc;
+                  delete x.cache;
+                });
+                refresh(true);
+              },
+              "wide",
+            ),
+          )
+          .join(""),
+      );
+    },
+    "Search",
+  );
+}
+const style = [
+    "Any",
+    "Classic",
+    "Sport",
+    "Minimal",
+    "Street",
+    "Business",
+    "Relaxed",
+  ],
+  forms = [
+    [1, "Casual"],
+    [2, "Smart"],
+    [3, "Formal"],
+  ],
+  yes = ["No", "Yes"];
+function adjust(which) {
+  let c = which
+    ? {
+        activity: "Everyday",
+        exposure: "Mixed",
+        room: 21,
+        start: 8,
+        end: 18,
+        walk: 0,
+        form: 1,
+        carry: "Yes",
+        code: 0,
+        ...s.contexts[which],
+      }
+    : context();
+  sheet(
+    which || "Day details",
+    (which
+      ? ""
+      : input(
+          "Plan for",
+          "date",
+          date,
+          "date",
+          'required min="' + day() + '" max="' + day(13) + '"',
+        )) +
+      fields(
+        sel("Occasion", "activity", c.activity, [
+          "Everyday",
+          "Office",
+          "Exercise",
+          "Dinner",
+          "Travel",
+          "Event",
+        ]),
+        sel("Mostly", "exposure", c.exposure, ["Mixed", "Indoors", "Outside"]),
+        sel("Style level", "form", c.form, forms),
+        sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
+        sel(
+          "Leave at",
+          "start",
+          c.start,
+          Array.from({ length: 24 }, (_, i) => [i, i + ":00"]),
+        ),
+        sel(
+          "Return by",
+          "end",
+          c.end,
+          Array.from({ length: 24 }, (_, i) => [i, i + ":00"]),
+        ),
+        sel("Walking", "walk", c.walk, [
+          [0, "Light"],
+          [1, "Moderate"],
+          [2, "Active"],
+        ]),
+        sel("Can remove layers", "carry", c.carry, yes),
+        input(
+          "Indoor °" + s.prefs.unit,
+          "room",
+          f(c.room),
+          "number",
+          "required",
+        ),
+      ) +
+      input(
+        "Avoid names, colors or materials (comma separated)",
+        "ban",
+        c.ban,
+      ) +
+      (which
+        ? ""
+        : sel("Remember for", "scope", "date", [
+            ["date", "This date"],
+            ["routine", "This weekday or weekend routine"],
+          ])),
+    async (o) => {
+      if (+o.start > +o.end) throw Error("Return must follow departure.");
+      o.room = cel(o.room);
+      let d = o.date || date,
+        k = which || (o.scope === "routine" ? weekend(d) : d);
+      delete o.date;
+      delete o.scope;
+      reset();
+      date = d;
+      await save((x) => {
+        x.contexts[k] = o;
+        if (!which && k !== d) delete x.contexts[d];
+      });
+    },
+    "Apply",
+  );
+}
+function pic(i) {
+  return (
+    '<div class="pic">' +
+    (i.photo
+      ? '<img alt="" src="' + esc(i.photo) + '">'
+      : Number.isInteger(i.tile)
+        ? '<div class="demo" style="background-position:' +
+          (i.tile % 3) * 50 +
+          "% " +
+          Math.floor(i.tile / 3) * 50 +
+          '%"></div>'
+        : icon("Wardrobe")) +
+    "</div>"
+  );
+}
+const art =
+  '<svg class="art" viewBox="0 0 460 170" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><circle cx="375" cy="65" r="43" fill="#fff4cc"/><path fill="#e6b4ae" d="M70 170Q150 150 230 102T370 100T480 70V170"/><path fill="#ae94b8" d="M70 170Q130 95 255 124T470 74V170"/><path fill="#806793" d="M100 170Q230 135 320 146T470 104V170"/><path fill="#533e68" d="M210 170Q360 151 460 130V170"/><path fill="none" stroke="#6d5075" stroke-width="2" d="M280 49q7-2 11 5q3-8 11-9M305 65q5-2 8 4q3-6 8-7"/></svg>';
+function getWeather(d = date) {
+  if (!demo && Date.now() - s.cache?.at > 21600000) return null;
+  return demo
+    ? {
+        low: 11,
+        high: 19,
+        cold: 13,
+        hot: 18,
+        rain: 10,
+        snow: 0,
+        wind: 12,
+        humidity: 58,
+      }
+    : weather(s.cache?.h, d, context(d));
+}
+function sky(w) {
+  let stale = Date.now() - s.cache?.at > 3600000;
+  return (
+    '<section class="sky">' +
+    art +
+    '<div><div class="upper">' +
+    esc(demo ? "Sample forecast" : s.prefs.loc?.name || "Local weather") +
+    "</div>" +
+    (w
+      ? '<div class="degree">' +
+        temp(w.high) +
+        " <small>high · " +
+        temp(w.low) +
+        " low</small></div><small>Feels like " +
+        f(w.cold) +
+        "–" +
+        temp(w.hot) +
+        " · " +
+        w.rain +
+        "% precip." +
+        (w.snow ? " · Snow" : "") +
+        "</small><small> " +
+        Math.round(w.wind * (s.prefs.unit === "F" ? 0.621 : 1)) +
+        (s.prefs.unit === "F" ? " mph" : " km/h") +
+        " wind · " +
+        w.humidity +
+        "% humidity</small>"
+      : "<h3>" +
+        (loading
+          ? "Updating…"
+          : s.prefs.loc
+            ? "Forecast unavailable"
+            : "Dress for the day") +
+        "</h3>") +
+    (!demo
+      ? btn(
+          !s.prefs.loc
+            ? "Set location"
+            : loading
+              ? "Updating…"
+              : s.cache
+                ? (stale ? "Stale · " : "Updated ") +
+                  new Date(s.cache.at).toLocaleString() +
+                  " ↻"
+                : "Retry",
+          () => (s.prefs.loc ? refresh(true) : locationSheet()),
+          "tiny",
+        )
+      : "") +
+    (date !== day() ? "<small>Forecast may change</small>" : "") +
+    "</div></section>"
+  );
+}
+function today() {
+  let w = getWeather(),
+    c = context(),
+    looks = rank(s, c, w, locks, skip, seen, date);
+
+  shown = looks[0] || null;
+  let head =
+    '<div class="row"><h1>' +
+    (date === day()
+      ? "Today"
+      : new Date(date + "T12:00").toLocaleDateString(undefined, {
+          weekday: "long",
+        })) +
+    "</h1>" +
+    btn(
+      icon("calendar") +
+        new Date(date + "T12:00").toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+        }),
+      () => adjust(),
+      "plain",
+    ) +
+    "</div>" +
+    sky(w);
+  if (!s.items.length)
+    return (
+      head +
+      '<section class="panel empty"><div class="examples" aria-label="Example garments">' +
+      [1, 4, 7].map((tile) => pic({ tile })).join("") +
+      "</div><h2>Start with one outfit</h2><p>Add a top and bottom or a dress. Photos and details are optional.</p>" +
+      btn(icon("plus") + "Add clothes", () => edit(), "primary wide") +
+      btn("Explore a sample wardrobe", () => load(true), "wide") +
+      "</section>"
+    );
+  let worn = s.logs.find((l) => l.date === date && l.kind === "Worn");
+  let planned = s.logs.find((l) => l.date === date && l.kind === "Planned");
+  if (planned)
+    head +=
+      '<section class="panel"><span class="badge">Planned</span> ' +
+      names(planned.ids) +
+      (date === day()
+        ? btn(
+            "Wear planned look",
+            () => log(planned.ids, "Worn", false, date, planned),
+            "wide",
+          )
+        : "") +
+      "</section>";
+  return (
+    head +
+    '<div class="row"><b>' +
+    esc(c.activity) +
+    " · " +
+    esc(c.exposure) +
+    "</b>" +
+    btn(icon("Settings") + "Adjust day", () => adjust(), "plain") +
+    "</div>" +
+    (worn
+      ? '<div class="panel">Worn · ' +
+        names(worn.ids) +
+        btn("How did it feel?", () => feedback(worn.ids, worn), "wide on") +
+        "</div>"
+      : "") +
+    '<div class="row"><h2>Your looks</h2>' +
+    btn(
+      icon("reload") + "New looks",
+      () => {
+        seen.push(...looks.map((r) => r.k));
+        regen++;
+        render();
+      },
+      "plain",
+    ) +
+    "</div>" +
+    (locks.length || skip.length || seen.length || tune
+      ? btn(
+          "Reset · " +
+            locks.length +
+            " locked, " +
+            skip.length +
+            " excluded " +
+            esc(tune),
+          () => {
+            reset();
+            render();
+          },
+          "tiny",
+        )
+      : "") +
+    (looks.length
+      ? '<div class="looks">' +
+        looks.map((r, j) => card(r, j, c, w)).join("") +
+        "</div>"
+      : '<div class="panel">' +
+        (seen.length
+          ? "No more distinct matches. Reset to review earlier looks."
+          : "No compatible set. Check availability, dress code and locks, or add a top and bottom or a dress.") +
+        btn("Open wardrobe", () => go("Wardrobe"), "wide") +
+        "</div>") +
+    '<div class="scroll">' +
+    btn("Request a look", requestLook, "on") +
+    ["Warmer", "Cooler", "Casual", "Formal", "Minimal", "Comfort"]
+      .map((t) =>
+        btn(
+          t,
+          () => {
+            tune = t === tune ? "" : t;
+            seen = [];
+            render();
+          },
+          t === tune ? "on" : "",
+        ),
+      )
+      .join("") +
+    "</div><small>Tap a piece to lock, swap or exclude it. " +
+    (!demo && s.prefs.loc
+      ? '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather by Open-Meteo</a>'
+      : "") +
+    "</small>"
+  );
+}
+function card(r, j, c, w) {
+  let saved = s.logs.find((l) => l.kind === "Saved" && key(l.ids) === r.k);
+  let text = r.warnings.length
+    ? r.warnings.join(" · ")
+    : w?.rain >= 45
+      ? "Water-resistant layers and footwear."
+      : r.total > r.base
+        ? "Remove a layer as it warms up."
+        : "A close match for your day.";
+  return (
+    '<article class="panel"><div class="row"><span class="badge">' +
+    (j ? "Option 0" + (j + 1) : "✦ Top pick") +
+    "</span>" +
+    btn(
+      icon("heart"),
+      () =>
+        saved
+          ? save(
+              (x) => (x.logs = x.logs.filter((l) => l.id !== saved.id)),
+              "Removed from favorites",
+            )
+          : log(r.ids, "Saved"),
+      saved ? "on" : "plain",
+      saved ? "Unsave" : "Favorite",
+    ) +
+    '</div><div class="collage">' +
+    r.ids
+      .map((id) =>
+        btn(
+          pic(item(id)),
+          () => piece(id, r.ids),
+          locks.includes(id) ? "selected" : "",
+          item(id).name,
+        ),
+      )
+      .join("") +
+    '</div><b class="names">' +
+    names(r.ids) +
+    '</b><p class="' +
+    (r.warnings.length ? "warn" : "") +
+    '">' +
+    text +
+    '</p><div class="spacer"></div><div class="line">' +
+    btn("Like", () => record(r.ids, "Like"), "plain") +
+    btn("Dislike", () => feedback(r.ids), "plain") +
+    btn("Edit", () => builder(r.ids), "plain") +
+    btn("Why?", () => explain(r, c, w), "plain") +
+    "</div>" +
+    btn(
+      icon("check") + (date === day() ? "Wear this" : "Plan look"),
+      () => log(r.ids, date === day() ? "Worn" : "Planned", true),
+      "primary wide",
+    ) +
+    "</article>"
+  );
+}
+function requestLook() {
+  sheet(
+    "Request a look",
+    input(
+      "Try “warmer with navy crewneck”",
+      "text",
+      brief,
+      "text",
+      "required",
+    ) +
+      "<small>Use a piece name, warmer, cooler, casual, formal, minimal or comfort. Start with “without” to exclude a piece.</small>",
+    (o) => {
+      let q = o.text.toLowerCase().trim(),
+        i = ready()
+          .filter((a) => q.includes(a.name.toLowerCase()))
+          .sort((a, b) => b.name.length - a.name.length)[0],
+        t = ["Warmer", "Cooler", "Casual", "Formal", "Minimal", "Comfort"].find(
+          (a) => q.includes(a.toLowerCase()),
+        );
+      if ((!i && !t) || (/without|exclude/.test(q) && !i))
+        throw Error(
+          "Use an available piece name or one of the listed adjustments.",
+        );
+      reset();
+      brief = o.text;
+      tune = t || "";
+      if (i) (/without|exclude/.test(q) ? skip : locks).push(i.id);
+      go("Today");
+      toast(
+        [tune, i ? (skip.length ? "Without " : "With ") + i.name : ""]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    },
+    "Find looks",
+  );
+}
+function explain(r, c, w) {
+  let a = r.ids.map(item),
+    m = learn(s.feedback);
+  let outer = a.filter((i) =>
+    ["Midlayer", "Coat", "Scarf", "Gloves", "Hat"].includes(i.type),
+  );
+  sheet(
+    "Why this look?",
+    "<p>" +
+      names(r.ids) +
+      "</p><p>" +
+      (w
+        ? "Feels like " +
+          temp(w.cold) +
+          " to " +
+          temp(w.hot) +
+          " during your outing."
+        : "Using mild conditions until a forecast is available.") +
+      " " +
+      esc(c.exposure) +
+      " · " +
+      esc(c.activity) +
+      " · " +
+      temp(c.room) +
+      " inside.</p><p>Estimated warmth is " +
+      r.total.toFixed(1) +
+      " on a relative scale." +
+      (r.base < r.total
+        ? " Removing " +
+          names(outer.map((i) => i.id)) +
+          " brings it to " +
+          r.base.toFixed(1) +
+          "."
+        : "") +
+      "</p><p>" +
+      esc(r.warnings.join(". ")) +
+      "</p><p>" +
+      esc(
+        [
+          ...new Set(a.flatMap((i) => [i.color, i.second]).filter(Boolean)),
+        ].join(" · "),
+      ) +
+      "</p><small>Ranked for comfort, weather protection, dress, color, recent wear and " +
+      Object.keys(m).length +
+      " learned weights. Warmth is an estimate.</small>",
+  );
+}
+function piece(id, ids) {
+  let i = item(id);
+  sheet(
+    i.name,
+    '<div class="mini">' +
+      pic(i) +
+      "</div>" +
+      btn(
+        locks.includes(id) ? "Unlock" : "Lock piece",
+        () => {
+          locks = locks.includes(id)
+            ? locks.filter((x) => x !== id)
+            : [...locks, id];
+          seen = [];
+          go("Today");
+        },
+        "wide primary",
+      ) +
+      btn(
+        "Exclude for now",
+        () => {
+          locks = locks.filter((x) => x !== id);
+          skip.push(id);
+          seen = [];
+          go("Today");
+        },
+        "wide",
+      ) +
+      btn(
+        "Swap piece",
+        () => {
+          locks = ids.filter((x) => x !== id);
+          skip.push(id);
+          seen = [];
+          go("Today");
+        },
+        "wide",
+      ) +
+      btn("Edit garment", () => edit(i), "wide"),
+  );
+}
+const statuses = ["Ready", "Laundry", "Unavailable", "Seasonal", "Archived"];
+async function photo(file, zoom = 1, offset = 50, remove = false) {
+  let img = new Image(),
+    url = URL.createObjectURL(file);
+  try {
+    img.src = url;
+    await img.decode();
+    let canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 640;
+    let g = canvas.getContext("2d"),
+      scale = (640 / Math.max(img.width, img.height)) * zoom;
+    g.fillStyle = "white";
+    g.fillRect(0, 0, 640, 640);
+    g.drawImage(
+      img,
+      (640 - img.width * scale) / 2,
+      ((640 - img.height * scale) * offset) / 100,
+      img.width * scale,
+      img.height * scale,
+    );
+    if (remove) {
+      let data = g.getImageData(0, 0, 640, 640),
+        a = data.data;
+      for (let j = 0; j < a.length; j += 4)
+        if (Math.min(a[j], a[j + 1], a[j + 2]) > 215)
+          a[j] = a[j + 1] = a[j + 2] = 255;
+      g.putImageData(data, 0, 0);
+    }
+    return canvas.toDataURL("image/jpeg", 0.82);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function edit(i = { type: "Top", status: "Ready" }, queue = []) {
+  let files = queue,
+    src = i.photo,
+    working = Promise.resolve();
+  let worn = s.logs.filter((l) => l.kind === "Worn" && l.ids.includes(i.id));
+  sheet(
+    i.id ? "Edit piece" : "Add clothes",
+    '<div class="mini" id="preview">' +
+      pic(i) +
+      "</div><label>Photo or camera" +
+      (!i.id ? " · select several to add in sequence" : "") +
+      '<input type="file" id="photos" accept="image/*" ' +
+      (i.id ? "" : "multiple") +
+      "></label><details><summary>Crop new photo</summary>" +
+      input("Zoom", "zoom", 1, "range", 'min="1" max="3" step=".05"') +
+      input("Vertical position", "offset", 50, "range") +
+      sel("Clean light background", "clean", "No", yes) +
+      "</details>" +
+      input("Name", "name", i.name, "text", 'required maxlength="100"') +
+      fields(
+        sel("Category", "type", i.type, types),
+        input("Subtype", "sub", i.sub),
+        input("Primary color", "color", i.color),
+        sel("Availability", "status", i.status, statuses),
+      ) +
+      "<details><summary>Fit, style & warmth</summary>" +
+      fields(
+        input("Second color", "second", i.second),
+        sel("Pattern", "pattern", i.pattern, [
+          "Solid",
+          "Check",
+          "Stripe",
+          "Print",
+          "Other",
+        ]),
+        input("Material", "material", i.material),
+        sel("Fit", "fit", i.fit, ["Regular", "Slim", "Oversized"]),
+        sel("Style", "style", i.style, style),
+        sel("Formality", "form", i.form, forms),
+        sel("Layering", "layer", i.layer, ["Flexible", "Solo"]),
+        input(
+          "Insulation · 0–10",
+          "heat",
+          i.heat ?? 1,
+          "number",
+          'min="0" max="10" step=".1" required',
+        ),
+        input(
+          "Min °" + s.prefs.unit,
+          "min",
+          i.min !== "" && i.min != null ? f(i.min) : "",
+          "number",
+        ),
+        input(
+          "Max °" + s.prefs.unit,
+          "max",
+          i.max !== "" && i.max != null ? f(i.max) : "",
+          "number",
+        ),
+        sel("Water resistant", "water", i.water, yes),
+        sel("Wind resistant", "wind", i.wind, yes),
+      ) +
+      "<small>Typical insulation estimates range from 1 for a shirt to 5 for a heavy coat.</small></details><details><summary>Notes & cost</summary>" +
+      input("Notes", "notes", i.notes) +
+      fields(
+        input("Price ($)", "price", i.price, "number", 'min="0" step=".01"'),
+        input("Purchased", "bought", i.bought, "date"),
+      ) +
+      "<p>" +
+      worn.length +
+      " wears " +
+      (worn.length && i.price
+        ? " · $" + (i.price / worn.length).toFixed(2) + " per wear"
+        : "") +
+      "</p>" +
+      worn.map((l) => esc(l.date)).join(", ") +
+      "</details>" +
+      (i.id
+        ? btn(
+            "Build around this piece",
+            () => {
+              reset();
+              locks = [i.id];
+              go("Today");
+            },
+            "wide",
+          ) +
+          btn(
+            i.status === "Ready" ? "Send to laundry" : "Mark ready",
+            () =>
+              save(
+                (x) =>
+                  (x.items.find((a) => a.id === i.id).status =
+                    i.status === "Ready" ? "Laundry" : "Ready"),
+              ),
+            "wide",
+          )
+        : ""),
+    async (o) => {
+      await working;
+      if (!o.name.trim()) throw Error("Enter a name");
+      if (o.min && o.max && +o.min > +o.max) throw Error("Invalid range");
+      if (
+        s.items.some(
+          (a) =>
+            a.id !== i.id &&
+            (a.name.toLowerCase() === o.name.toLowerCase() ||
+              (src && src === a.photo)),
+        ) &&
+        !confirm("Possible duplicate. Save anyway?")
+      )
+        return;
+      delete o.zoom;
+      delete o.offset;
+      delete o.clean;
+      let next = {
+        ...i,
+        ...o,
+        id: i.id || uid(),
+        photo: src,
+        heat: +o.heat,
+        min: cel(o.min),
+        max: cel(o.max),
+      };
+      reset();
+      await save((x) => {
+        if (i.id) x.items[x.items.findIndex((a) => a.id === i.id)] = next;
+        else x.items.push(next);
+      }, "Piece saved");
+      navigator.storage?.persist?.().catch(() => {});
+      if (files.length > 1) edit(undefined, files.slice(1));
+    },
+    "Save piece",
+  );
+  const form = modal.querySelector("form"),
+    el = form.elements;
+  function update() {
+    if (!files.length) return;
+    working = photo(
+      files[0],
+      +el.zoom.value,
+      +el.offset.value,
+      el.clean.value === "Yes",
+    ).then((data) => {
+      src = data;
+      form.querySelector("#preview").innerHTML = pic({ photo: src });
+    });
+    working.catch(() => toast("Choose a supported photo"));
+  }
+  function start() {
+    if (!files.length) return;
+    if (!el.namedItem("name").value)
+      el.namedItem("name").value = files[0].name.replace(/\.[^.]+$/, "");
+    form.querySelector("[type=file]").parentNode.firstChild.textContent =
+      files.length + " remaining";
+    update();
+  }
+  el.photos.onchange = (e) => {
+    files = [...e.target.files];
+    start();
+  };
+  for (let k of ["zoom", "offset", "clean"]) el[k].onchange = update;
+  el.namedItem("type").onchange = (e) =>
+    (el.heat.value = heats[types.indexOf(e.target.value)]);
+  start();
+}
+function gallery() {
+  return (
+    '<div class="row"><h1>Wardrobe</h1>' +
+    btn(icon("plus") + "Add", () => edit(), "primary") +
+    '</div><input type="search" id="search" placeholder="Search your wardrobe" aria-label="Search" value="' +
+    esc(search) +
+    '">' +
+    '<div class="scroll">' +
+    ["All", ...types]
+      .map((t) =>
+        btn(
+          t,
+          () => {
+            filter = t;
+            render();
+          },
+          filter === t ? "on" : "",
+        ),
+      )
+      .join("") +
+    '</div><div class="row">' +
+    sel("Availability", "availability", status, ["All", ...statuses]) +
+    btn(
+      selecting ? "Cancel" : "Select",
+      () => {
+        selecting = !selecting;
+        selected = [];
+        render();
+      },
+      "plain",
+    ) +
+    '</div><div id="bulk"></div><div class="grid" id="gallery"></div>'
+  );
+}
+function tiles() {
+  let list = s.items.filter(
+    (i) =>
+      (filter === "All" || i.type === filter) &&
+      (status === "All" ? i.status !== "Archived" : i.status === status) &&
+      [i.name, i.sub, i.color, i.style, i.material, i.notes]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+  );
+  $("#gallery").innerHTML =
+    list
+      .map((i) =>
+        btn(
+          pic(i) +
+            esc(i.name) +
+            "<br><small>" +
+            esc(i.type) +
+            " · " +
+            esc(i.status) +
+            "</small>",
+          () => {
+            if (!selecting) return edit(i);
+            selected = toggle(selected, i.id);
+            tiles();
+          },
+          selected.includes(i.id) ? "on" : "",
+        ),
+      )
+      .join("") || "<p>No pieces here yet.</p>";
+  $("#bulk").innerHTML = selected.length
+    ? btn(
+        "Edit " + selected.length + " pieces",
+        () =>
+          sheet(
+            "Bulk edit",
+            sel("Availability", "status", "", ["", ...statuses]) +
+              sel("Style", "style", "", ["", ...style]) +
+              sel("Formality", "form", "", ["", ...forms]),
+            (o) =>
+              save((x) => {
+                for (let i of x.items)
+                  if (selected.includes(i.id))
+                    Object.assign(
+                      i,
+                      Object.fromEntries(
+                        Object.entries(o).filter(([, v]) => v),
+                      ),
+                    );
+                selected = [];
+                selecting = false;
+                reset();
+              }),
+          ),
+        "primary",
+      )
+    : "";
+}
+const toggle = (a, id) =>
+  a.includes(id) ? a.filter((x) => x !== id) : [...a, id];
+function log(ids, kind, suggested = false, d = date, prior) {
+  if (kind === "Worn" && d > day()) throw Error("Choose today or earlier.");
+  if (kind === "Planned" && d < day()) throw Error("Choose today or later.");
+  if (!ids.length) throw Error("Choose at least one piece.");
+  if (
+    kind === "Saved" &&
+    s.logs.some(
+      (l) => l.kind === kind && l.id !== prior?.id && key(l.ids) === key(ids),
+    )
+  )
+    throw Error("Already saved. Change a piece or choose a different action.");
+  if (
+    kind === "Worn" &&
+    s.logs.some(
+      (l) =>
+        l.kind === kind &&
+        l.date === d &&
+        key(l.ids) === key(ids) &&
+        l.id !== prior?.id,
+    )
+  )
+    throw Error("Already logged for this date.");
+  if (d >= day() && ids.some((id) => item(id).status !== "Ready"))
+    throw Error("A piece is unavailable. Update your wardrobe first.");
+  return save(
+    (x) => {
+      let l = {
+        id: prior?.id || uid(),
+        kind,
+        date: d,
+        ids,
+        activity: context(d).activity,
+        suggested,
+        regen: suggested ? regen : 0,
+      };
+      if (prior) {
+        x.logs = x.logs.filter((a) => a.id !== prior.id);
+        if (prior.date !== d || key(prior.ids) !== key(ids) || kind !== "Worn")
+          x.feedback = x.feedback.filter((e) => e.log !== prior.id);
+      }
+      x.logs.unshift(l);
+    },
+    kind === "Worn"
+      ? "Wear confirmed"
+      : kind === "Saved"
+        ? "Saved to favorites"
+        : "Look planned",
+  );
+}
+function builder(ids = [], prior) {
+  sheet(
+    prior ? "Edit outfit" : "Build an outfit",
+    fields(
+      input("Date", "date", prior?.date || date, "date", "required"),
+      sel("Action", "kind", prior?.kind || "Saved", [
+        "Saved",
+        "Worn",
+        "Planned",
+      ]),
+    ) + '<p id="chosen"></p><div class="grid" id="picker"></div>',
+    (o) => log(ids, o.kind, false, o.date, prior),
+    "Save outfit",
+  );
+  function draw() {
+    $("#chosen").innerHTML = names(ids) || "Select pieces below.";
+    $("#picker").innerHTML = s.items
+      .filter((i) => i.status !== "Archived" || ids.includes(i.id))
+      .map((i) =>
+        btn(
+          pic(i) +
+            esc(i.name) +
+            (i.status === "Ready" ? "" : " · " + esc(i.status)),
+          () => {
+            ids = toggle(ids, i.id);
+            draw();
+          },
+          ids.includes(i.id) ? "on" : "",
+        ),
+      )
+      .join("");
+  }
+  draw();
+}
+function record(ids, reason, l, o = {}) {
+  let clothes = ids.map(item),
+    props = (k) => clothes.map((i) => i[k]);
+  let e = {
+    id: uid(),
+    ids,
+    date: l?.date || date,
+    worn: !!l,
+    log: l?.id,
+    activity: l?.activity || context().activity,
+    reason,
+    features: {
+      Color: props("color"),
+      Style: props("style"),
+      Pattern: props("pattern"),
+      Formality: props("form"),
+    },
+    layers: clothes.some((i) => ["Midlayer", "Coat"].includes(i.type)),
+    ...o,
+  };
+  return save((x) => {
+    if (l) x.feedback = x.feedback.filter((a) => a.log !== l.id);
+    else
+      x.feedback = x.feedback.filter(
+        (a) => a.worn || a.date !== date || key(a.ids) !== key(ids),
+      );
+    x.feedback.push(e);
+  }, "Feedback saved · Undo in Insights");
+}
+function feedback(ids, l) {
+  sheet(
+    l ? "Comfort check" : "What missed?",
+    (l
+      ? btn("Comfortable", () => record(ids, "Comfortable", l), "wide on")
+      : "") +
+      sel(
+        "Reason",
+        "reason",
+        "",
+        l
+          ? ["Cold", "Hot", "Fit", "Comfort", "Style", "Layers", "Occasion"]
+          : [
+              "Dislike",
+              "Cold",
+              "Hot",
+              "Color",
+              "Pattern",
+              "Style",
+              "Formality",
+              "Comfort",
+              "Fit",
+              "Variety",
+              "Layers",
+              "Occasion",
+            ],
+      ) +
+      sel("Where", "zone", "Outside", ["Outside", "Indoors"]) +
+      sel("Applies to", "item", "", [
+        ["", "Whole outfit"],
+        ...ids.map((id) => [id, item(id).name]),
+      ]) +
+      input("Notes", "notes"),
+    (o) => record(ids, o.reason, l, o),
+  );
+}
+function outfits() {
+  let logs = s.logs.filter((l) => section === "All" || l.kind === section);
+  return (
+    '<div class="row"><h1>Outfits</h1>' +
+    btn(icon("plus") + "Build", () => builder(), "primary") +
+    '</div><div class="scroll">' +
+    ["All", "Saved", "Planned", "Worn"]
+      .map((k) =>
+        btn(
+          k,
+          () => {
+            section = k;
+            render();
+          },
+          section === k ? "on" : "",
+        ),
+      )
+      .join("") +
+    "</div>" +
+    btn("Plan a trip", () => locationSheet(true), "wide") +
+    (logs
+      .map(
+        (l) =>
+          '<section class="panel"><div class="row"><span class="badge">' +
+          esc(l.kind) +
+          "</span>" +
+          esc(l.date) +
+          '</div><div class="line">' +
+          l.ids
+            .map((id) => '<div class="thumb">' + pic(item(id)) + "</div>")
+            .join("") +
+          "</div>" +
+          names(l.ids) +
+          '<div class="line">' +
+          (l.kind === "Worn"
+            ? btn("Check in", () => feedback(l.ids, l), "on")
+            : btn("Wear today", () => log(l.ids, "Worn", false, day()), "on")) +
+          btn("Edit", () => builder(l.ids, l), "plain") +
+          btn("Duplicate", () => builder(l.ids), "plain") +
+          btn(
+            "Remove",
+            () => {
+              if (confirm("Remove this record and its check-in?"))
+                return save((x) => {
+                  x.logs = x.logs.filter((a) => a.id !== l.id);
+                  x.feedback = x.feedback.filter((a) => a.log !== l.id);
+                });
+            },
+            "plain",
+          ) +
+          "</div></section>",
+      )
+      .join("") ||
+      "<p>Save a favorite, plan a look or confirm a wear to see it here.</p>")
+  );
+}
+async function packing(loc) {
+  let h = (await forecast(loc)).hourly;
+  sheet(
+    loc.name,
+    input(
+      "Departure",
+      "d",
+      day(),
+      "date",
+      'min="' + day() + '" max="' + day(13) + '" required',
+    ) +
+      fields(
+        input("Days", "n", 3, "number", "min=1 max=14 required"),
+        input("Piece limit", "limit", 10, "number", "min=1 max=60 required"),
+      ),
+    (o) => {
+      let bag = new Set(),
+        rows = [],
+        virtual = { ...s, logs: [...s.logs] };
+      for (let n = 0; n < +o.n; n++) {
+        let d = day(
+            Math.round((Date.parse(o.d) - Date.parse(day())) / 86400000) + n,
+          ),
+          c = context(d),
+          w = weather(h, d, c);
+        if (!w) throw Error("Trip extends beyond available forecasts.");
+        let r = rank(virtual, c, w, [], [], [], d).find(
+          (a) => new Set([...bag, ...a.ids]).size <= +o.limit,
+        );
+        if (r) {
+          r.ids.forEach((id) => bag.add(id));
+          virtual.logs.push({ ids: r.ids, date: d, kind: "Worn" });
+        }
+        rows.push(
+          "<p>" +
+            d +
+            " · " +
+            temp(w.low) +
+            "–" +
+            temp(w.high) +
+            "<br>" +
+            (r
+              ? names(r.ids) + " " + r.warnings.join(", ")
+              : "No match within limit") +
+            "</p>",
+        );
+      }
+      sheet(
+        "Pack for " + loc.name,
+        "<b>" +
+          bag.size +
+          " pieces</b><p>" +
+          names([...bag]) +
+          "</p>" +
+          rows.join("") +
+          "<small>Forecast may change. Weather by Open-Meteo.</small>",
+      );
+    },
+    "Build packing list",
+  );
+}
+function rate(n, d) {
+  return d ? Math.round((100 * n) / d) + "%" : "—";
+}
+function insights() {
+  let worn = s.logs.filter((l) => l.kind === "Worn"),
+    accepted = worn.filter((l) => l.suggested),
+    used = new Set(worn.flatMap((l) => l.ids)),
+    events = s.feedback,
+    comfort = events.filter(
+      (e) => e.worn && ["Comfortable", "Cold", "Hot"].includes(e.reason),
+    ),
+    good = (a) => a.filter((e) => e.reason === "Comfortable").length;
+  const stats = [
+    ["Pieces worn", rate(used.size, s.items.length)],
+    ["Confirmed wears", worn.length],
+    ["Distinct looks", new Set(worn.map((l) => key(l.ids))).size],
+    [
+      "Comfort · " + comfort.length + " reports",
+      rate(good(comfort), comfort.length),
+    ],
+    [
+      "Days accepted",
+      rate(
+        new Set(accepted.map((l) => l.date)).size,
+        s.views.filter((v) => v.shown).length,
+      ),
+    ],
+    [
+      "Refreshes / acceptance",
+      accepted.length
+        ? (accepted.reduce((a, l) => a + l.regen, 0) / accepted.length).toFixed(
+            1,
+          )
+        : "—",
+    ],
+  ];
+  let model = learn(events),
+    readable = (k) =>
+      k
+        .split(/(\s|\|)/)
+        .map((t) => item(t)?.name || t)
+        .join(" ");
+  let counts = {},
+    gaps = {};
+  for (let v of s.views)
+    for (let a of v.gaps || []) gaps[a] = (gaps[a] || 0) + 1;
+  let repeated = Object.entries(gaps)
+    .filter(([, n]) => n >= 3)
+    .map(([k, n]) => esc(k) + " · " + n + " days")
+    .join("<br>");
+  for (let e of comfort)
+    if (e.reason !== "Comfortable") {
+      let k = e.reason + " · " + e.zone + " · " + e.activity;
+      counts[k] = (counts[k] || 0) + 1;
+    }
+  return (
+    '<h1>Insights</h1><div class="grid">' +
+    stats
+      .map(
+        ([k, v]) =>
+          '<div class="panel"><span class="stat">' +
+          v +
+          "</span>" +
+          k +
+          "</div>",
+      )
+      .join("") +
+    '</div><section class="panel"><h2>Comfort over time</h2><p>' +
+    (comfort.length >= 10
+      ? "First five " +
+        rate(good(comfort.slice(0, 5)), 5) +
+        " · Latest five " +
+        rate(good(comfort.slice(-5)), 5)
+      : "Check in after 10 wears to compare your first and latest five reports.") +
+    "</p>" +
+    Object.entries(counts)
+      .map(([k, v]) => esc(k) + " · " + v + "<br>")
+      .join("") +
+    "</section><details><summary>Learned preferences · " +
+    events.length +
+    " signals</summary><p>Positive scores favor a choice or add warmth. Negative heat means a piece feels lighter. Scores fade with new feedback and stop at ±4. Worn feedback carries more weight.</p>" +
+    Object.entries(model)
+      .map(([k, v]) => "<p>" + esc(readable(k)) + " · " + v.toFixed(2) + "</p>")
+      .join("") +
+    btn(
+      "Reset learning",
+      () => {
+        if (confirm("Clear all feedback?"))
+          return save((x) => (x.feedback = []));
+      },
+      "wide",
+    ) +
+    "</details><details><summary>Feedback history</summary>" +
+    [...events]
+      .reverse()
+      .map(
+        (e) =>
+          "<p>" +
+          esc(e.date + " · " + e.reason) +
+          " · " +
+          names(e.ids) +
+          " " +
+          esc(e.notes) +
+          btn(
+            "Undo",
+            () =>
+              save(
+                (x) => (x.feedback = x.feedback.filter((a) => a.id !== e.id)),
+              ),
+            "tiny",
+          ) +
+          "</p>",
+      )
+      .join("") +
+    "</details><details><summary>Recurring wardrobe gaps</summary><p>" +
+    (repeated || "No repeated gaps across three forecast days yet.") +
+    "</p></details><details><summary>Utilization & cost per wear</summary>" +
+    s.items
+      .map((i) => {
+        let n = worn.filter((l) => l.ids.includes(i.id)).length;
+        return (
+          "<p>" +
+          esc(i.name) +
+          " · " +
+          n +
+          " wears " +
+          (n && i.price ? " · $" + (i.price / n).toFixed(2) : "") +
+          "</p>"
+        );
+      })
+      .join("") +
+    "</details>"
+  );
+}
+function backup() {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([JSON.stringify({ app: "Loominary", demo, data: s })], {
+      type: "application/json",
+    }),
+  );
+  a.download = "Loominary-" + (demo ? "demo-" : "") + day() + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return save(
+    (x) => (x.backup = Date.now()),
+    "Export requested. Check your downloads.",
+  );
+}
+async function restore(file) {
+  let o = JSON.parse(await file.text());
+  if (o.app !== "Loominary" || o.demo !== demo)
+    throw Error("Backup does not match this profile.");
+  let data = migrate(o.data);
+  if (!demo && data.items.some((i) => i.tile != null))
+    throw Error("Sample pieces cannot be restored here.");
+  delete data.cache;
+  if (
+    confirm(
+      "Replace current profile with " +
+        data.items.length +
+        " pieces and " +
+        data.logs.length +
+        " outfits? Export current data first if needed.",
+    )
+  ) {
+    reset();
+    request++;
+    await save((x) => {
+      for (let k of Object.keys(x)) delete x[k];
+      Object.assign(x, data);
+    }, "Restored");
+    refresh(true);
+  }
+}
+function settings() {
+  let p = s.prefs;
+  return (
+    '<div class="settings"><h1>Settings</h1><div class="panel"><h3>Daily defaults</h3>' +
+    btn(
+      esc(p.loc?.name || "Set weather location"),
+      () => locationSheet(),
+      "wide",
+    ) +
+    btn(
+      "Preferences · °" + esc(p.unit),
+      () =>
+        sheet(
+          "Preferences",
+          sel("Temperature units", "unit", p.unit, ["F", "C"]) +
+            sel("I tend to feel", "bias", p.bias, [
+              [-1, "Warm"],
+              [0, "Balanced"],
+              [1, "Cold"],
+            ]) +
+            sel("Usual style", "style", p.style, style) +
+            input(
+              "Rotation window (days)",
+              "rotation",
+              p.rotation,
+              "number",
+              "min=0 max=60 required",
+            ),
+          (o) => save((x) => Object.assign(x.prefs, o)),
+        ),
+      "wide",
+    ) +
+    ["Weekday", "Weekend"]
+      .map((d) => btn(d + " routine", () => adjust(d), "wide"))
+      .join("") +
+    btn("Review learning", () => go("Insights"), "wide") +
+    '</div><div class="panel"><h3>Privacy & backups</h3><p>Photos, history and preferences live in this browser. Clearing site data, storage pressure or changing devices can remove them. Install before adding pieces. Backups include photos and location in plain text. Store them privately.</p><small id="quota"></small>' +
+    btn("Export full backup", backup, "wide primary") +
+    '<label>Restore backup<input type="file" id="restore" accept=".json"></label></div>' +
+    btn(
+      demo ? "Exit demo" : "Explore sample wardrobe",
+      () => load(!demo),
+      "wide",
+    ) +
+    '<p>Demo data stays separate. Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. Location searches and forecast coordinates are sent to this service.</p></div>'
+  );
+}
+function render() {
+  actions = [];
+  $("header").innerHTML =
+    '<div class="line"><img alt="" src="small.png"><strong>Loominary</strong></div>' +
+    (demo ? btn("Demo · Exit", () => load(false), "on") : "");
+  let pages = {
+    Today: today,
+    Wardrobe: gallery,
+    Outfits: outfits,
+    Insights: insights,
+    Settings: settings,
+  };
+  $("nav").innerHTML = Object.keys(pages)
+    .map((t) => btn(icon(t) + t, () => go(t), tab === t ? "on" : ""))
+    .join("");
+  main.innerHTML =
+    pages[tab]() +
+    (!demo &&
+    s.items.length &&
+    Date.now() - (s.backup || 0) > 30 * 86400000 &&
+    tab === "Wardrobe"
+      ? btn("Keep your pieces safe · Export backup", backup, "wide")
+      : "");
+  if (
+    tab === "Today" &&
+    date === day() &&
+    $(".looks") &&
+    !busy &&
+    !s.views.some((v) => v.date === day()) &&
+    !loading
+  ) {
+    let ids = shown.ids;
+    save(
+      (x) =>
+        x.views.push({
+          date: day(),
+          ids,
+          shown: true,
+          gaps: shown.warnings.filter((a) => a !== "Weather unavailable"),
+        }),
+      "",
+      false,
+    ).catch((e) => toast(e.message));
+  }
+  if (tab === "Wardrobe") {
+    tiles();
+    $("#search").oninput = (e) => {
+      search = e.target.value;
+      tiles();
+    };
+    $("[name=availability]").onchange = (e) => {
+      status = e.target.value;
+      tiles();
+    };
+  }
+  if (tab === "Settings") {
+    $("#restore").onchange = (e) => {
+      if (e.target.files[0])
+        restore(e.target.files[0]).catch((err) => alert(err.message));
+    };
+    navigator.storage
+      ?.estimate?.()
+      .then((o) => {
+        if ($("#quota"))
+          $("#quota").textContent =
+            Math.round(o.usage / 1e6) +
+            " MB used of " +
+            Math.round(o.quota / 1e6) +
+            " MB available";
+      })
+      .catch(() => {});
+  }
+}
+async function start() {
+  if ("serviceWorker" in navigator)
+    navigator.serviceWorker
+      .register("./sw.js")
+      .catch(() => toast("Offline setup failed. Reload online."));
+  db = await new Promise((ok, no) => {
+    let r = indexedDB.open("loominary", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("store");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  await load(false);
+  let now = day();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !modal.open) {
+      if (now !== day()) {
+        now = date = day();
+        reset();
+        render();
+      }
+      refresh();
+    }
+  });
+  window.addEventListener("online", () => refresh(true));
+}
+start().catch(
+  (e) => (main.textContent = "Unable to open local storage. " + e.message),
+);
