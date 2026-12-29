@@ -193,7 +193,7 @@ const context = (d = date) => ({
   start: 8,
   end: 18,
   walk: 0,
-  form: 1,
+  form: 0,
   carry: "Yes",
   code: 0,
   ...s.contexts[weekend(d)],
@@ -248,17 +248,30 @@ function go(t) {
     );
   }
 }
-function read() {
+let switching = false;
+function read(mode = demo) {
   return new Promise((ok, no) => {
     let r = db
       .transaction("store")
       .objectStore("store")
-      .get(demo ? "demo" : "real");
+      .get(mode ? "demo" : "real");
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
   });
 }
-async function save(fn, msg, redraw = true) {
+// Serialize short background writes with user actions instead of dropping either.
+let writing = Promise.resolve();
+function save(fn, msg, redraw = true) {
+  const profile = demo;
+  const result = writing.then(() => {
+    if (switching || demo !== profile)
+      throw Error("Profile changed. Please try again.");
+    return commit(fn, msg, redraw);
+  });
+  writing = result.catch(() => {});
+  return result;
+}
+async function commit(fn, msg, redraw) {
   if (busy) throw Error("Another change is saving. Try again in a moment.");
   busy = true;
   try {
@@ -342,13 +355,20 @@ function convertOldPlans(profile) {
   }
 }
 async function load(mode) {
-  if (busy) return;
+  if (busy || switching || inFlight) return;
+  switching = true;
+  let profile;
+  try {
+    profile = migrate((await read(mode)) || (mode ? sample() : fresh()));
+  } finally {
+    switching = false;
+  }
   demo = mode;
   loading = false;
   locationIssue = "";
   lastFix = 0;
   request++;
-  s = migrate((await read()) || (demo ? sample() : fresh()));
+  s = profile;
   convertOldPlans(s);
   s.items.forEach((i) => (i.status = "Ready"));
   s.model = fitModel(s);
@@ -364,7 +384,14 @@ async function json(url) {
   if (!r.ok) throw Error("Weather service unavailable");
   return r.json();
 }
-let loading = false;
+let loading = false,
+  weatherPending = false;
+modal.addEventListener("close", () => {
+  if (!modal.open && weatherPending && !inFlight) {
+    weatherPending = false;
+    if (tab === "Today" || prefs.open) render();
+  }
+});
 const forecast = (loc) =>
   json(
     "https://api.open-meteo.com/v1/forecast?latitude=" +
@@ -438,16 +465,21 @@ async function refresh(force = false, enable = false) {
         if (id !== request) return;
         locationIssue = err.message;
         if (force && enable && !modal.open) locationSheet(err.message);
-        return;
+        if (!loc || fresh || !navigator.onLine) return;
+        // A temporary GPS failure should not prevent refreshing the last city.
+        next = loc;
       }
       if (id !== request) return;
-      locationIssue = "";
-      lastFix = Date.now();
+      if (next !== loc) {
+        locationIssue = "";
+        lastFix = Date.now();
+      }
       const moved =
-        !loc?.auto ||
-        loc.name === "Current location" ||
-        next.latitude !== loc.latitude ||
-        next.longitude !== loc.longitude;
+        next !== loc &&
+        (!loc?.auto ||
+          loc.name === "Current location" ||
+          next.latitude !== loc.latitude ||
+          next.longitude !== loc.longitude);
       if (!moved && !force && fresh) return;
       if (moved) {
         loc = next;
@@ -468,9 +500,11 @@ async function refresh(force = false, enable = false) {
     if (!navigator.onLine) return;
     const data = await forecast(loc);
     if (id !== request) return;
-    if (!data.hourly?.time?.length || busy) throw Error();
+    if (!weather(data.hourly, day(), context(day()))) throw Error();
     await save(
-      (x) => (x.cache = { h: data.hourly, at: Date.now() }),
+      (x) => {
+        if (id === request) x.cache = { h: data.hourly, at: Date.now() };
+      },
       "",
       false,
     );
@@ -479,7 +513,8 @@ async function refresh(force = false, enable = false) {
   } finally {
     if (id === request) {
       loading = false;
-      if (!modal.open && !inFlight && (tab === "Today" || prefs.open)) render();
+      if (modal.open) weatherPending = true;
+      else if (!inFlight && (tab === "Today" || prefs.open)) render();
     }
   }
 }
@@ -511,11 +546,13 @@ function locationSheet(issue = "") {
         : "") +
       input("City or postal code", "q", "", "text", "required"),
     async (o) => {
+      const originalForm = modal.querySelector("form");
       let data = await json(
         "https://geocoding-api.open-meteo.com/v1/search?count=7&name=" +
           encodeURIComponent(o.q),
       );
-      if (!data.results) throw Error("No match. Try a nearby city.");
+      if (!modal.open || !originalForm.isConnected) return;
+      if (!data.results?.length) throw Error("No match. Try a nearby city.");
       sheet(
         "Choose location",
         data.results
@@ -571,7 +608,7 @@ function adjust(which) {
         start: 8,
         end: 18,
         walk: 0,
-        form: 1,
+        form: 0,
         carry: "Yes",
         code: 0,
         ...s.contexts[which],
@@ -603,7 +640,7 @@ function adjust(which) {
     which,
     fields(
       basics,
-      sel("Style level", "form", c.form, forms),
+      sel("Style level", "form", c.form, [[0, "By occasion"], ...forms]),
       sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
     ) +
       "<details><summary>Timing & restrictions</summary>" +
@@ -834,8 +871,7 @@ function weatherSheet(w) {
         "</h3><p>" +
         w.rain +
         "% precipitation · " +
-        w.humidity +
-        "% humidity · " +
+        (w.humidity == null ? "" : w.humidity + "% humidity · ") +
         Math.round(w.wind * (s.prefs.unit === "F" ? 0.621 : 1)) +
         (s.prefs.unit === "F" ? " mph" : " km/h") +
         " wind</p>"
@@ -970,14 +1006,16 @@ function today() {
         : "Check your dress code, available pieces and locks.") +
       "</p>" +
       undo +
-      btn(
-        "Review looks",
-        () => {
-          reset();
-          render();
-        },
-        "wide",
-      ) +
+      (!seen.length && !locks.length && !skip.length && !tune
+        ? btn(icon("plus") + "Add clothes", () => edit(), "wide addPiece")
+        : btn(
+            "Review looks",
+            () => {
+              reset();
+              render();
+            },
+            "wide",
+          )) +
       btn(icon("Wardrobe") + "Open wardrobe", () => go("Wardrobe"), "wide") +
       "</section>"
     );
@@ -1153,14 +1191,13 @@ async function swipe(reason) {
         fill: "forwards",
       },
     );
-    await animation?.finished.catch(() => {});
-    if (!deck.isConnected) return;
-    await record(r.ids, reason, null, {
+    const persisted = record(r.ids, reason, null, {
       id,
       swipe: true,
       coreIds,
       features: describe(coreIds.map(item)),
     });
+    await Promise.all([persisted, animation?.finished.catch(() => {})]);
     historyStack.push(old);
     seen.push(r.k);
     regen++;
@@ -1438,7 +1475,7 @@ function edit(i = { type: "" }, queue = []) {
       '<input hidden type="file" accept="image/*" capture="environment" id="camera">' +
       '<input hidden type="file" id="photos" accept="image/*" ' +
       (i.id ? "" : "multiple") +
-      '></div><small>Lay one piece flat on a contrasting surface. Only the cutout is saved.</small><p role="status" id="cutStatus"></p><div class="line">' +
+      '></div><small>Lay one piece flat on a contrasting surface.</small><p role="status" id="cutStatus"></p><div class="line">' +
       (i.photo
         ? btn(
             "Reprocess photo",
@@ -1496,6 +1533,20 @@ function edit(i = { type: "" }, queue = []) {
         .join("") +
       "</div>" +
       (i.id
+        ? "<details><summary>Style & dress code</summary>" +
+          fields(
+            sel("Style", "style", i.style || "", [
+              ["", "Automatic"],
+              ...style.slice(1),
+            ]),
+            sel("Dress code", "formOverride", i.formOverride || "", [
+              ["", "Automatic"],
+              ...forms,
+            ]),
+          ) +
+          "</details>"
+        : "") +
+      (i.id
         ? btn(
             "Build around this piece",
             () => {
@@ -1516,6 +1567,7 @@ function edit(i = { type: "" }, queue = []) {
       if (processing || failed)
         throw Error("Wait for a valid cutout or discard this photo.");
       if (!o.type) throw Error("Choose a garment category.");
+      o.color = o.color.trim();
       o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
       const specific = o.weatherMode === "specific";
       const base = heats[types.indexOf(o.type)];
@@ -1605,8 +1657,7 @@ function edit(i = { type: "" }, queue = []) {
     files = batch;
     const id = ++version;
     let name = el.namedItem("name");
-    if (!name.value || name.value === autoName)
-      name.value = autoName = (files[0].name || "").replace(/\.[^.]+$/, "");
+    if (!name.value || name.value === autoName) name.value = autoName = "";
     refine.hidden = true;
     refine.open = false;
     cancel.hidden = false;
@@ -1622,11 +1673,7 @@ function edit(i = { type: "" }, queue = []) {
           src = result.src;
           if (!el.color.value || el.color.value === colorHint)
             el.color.value = colorHint = result.color;
-          if (
-            !name.value ||
-            (name.value === autoName &&
-              /^(img|image|dsc|pxl|photo)[-_0-9]*$/i.test(autoName))
-          )
+          if (!name.value || name.value === autoName)
             name.value = autoName =
               el.color.value + " " + el.namedItem("type").value.toLowerCase();
           preview.innerHTML = pic({ photo: src, cutout: true });
@@ -1742,7 +1789,10 @@ function syncSelection() {
   } else {
     bulk.innerHTML =
       filter === "All"
-        ? "<small>" + s.items.length + " pieces</small>"
+        ? "<small>" +
+          s.items.length +
+          (s.items.length === 1 ? " piece" : " pieces") +
+          "</small>"
         : btn(
             esc(filter) + " ×",
             () => {
@@ -1834,14 +1884,26 @@ function log(ids, kind, suggested = false, d = date, prior) {
         suggested,
         regen: suggested ? regen : 0,
       };
+      if (prior?.kind === "Worn" && kind === "Worn" && prior.date === d) {
+        l.climate = prior.climate || l.climate;
+        l.activity = prior.activity;
+        if (key(ids) === key(prior.ids)) Object.assign(l, prior);
+        else
+          l.climate = {
+            ...l.climate,
+            actual: l.ids.reduce((n, id) => n + Number(item(id).heat), 0),
+            base: climate(d, ids).base,
+          };
+      }
       if (prior) {
         x.logs = x.logs.filter((a) => a.id !== prior.id);
         if (prior.date !== d || key(prior.ids) !== key(ids) || kind !== "Worn")
           x.feedback = x.feedback.filter((e) => e.log !== prior.id);
       }
+      if (kind === "Worn" && d === day()) reset();
       x.logs.unshift(l);
     },
-    kind === "Worn" ? "Wear confirmed" : "Saved to favorites",
+    kind === "Worn" ? "" : "Saved to favorites",
   );
 }
 function builder(ids = [], prior) {
@@ -1854,7 +1916,14 @@ function builder(ids = [], prior) {
     ]) + '<p id="chosen"></p><div class="grid" id="picker"></div>',
     (o) => {
       if (!o.kind) throw Error("Choose an action.");
-      return log(ids, o.kind, false, prior?.date || day(), prior);
+      const unchanged = prior && prior.kind === o.kind;
+      return log(
+        ids,
+        o.kind,
+        false,
+        unchanged ? prior.date : day(),
+        unchanged ? prior : undefined,
+      );
     },
     "Save outfit",
   );
@@ -2035,7 +2104,13 @@ function personalSummary(m, c, w) {
     )
     .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
     .slice(0, 4);
-  let signals = s.feedback.filter((e) => e.worn).length;
+  const signals = s.feedback.filter((e) => e.worn).length,
+    impressions = s.feedback.length - signals;
+  if (
+    !s.feedback.length &&
+    !s.logs.some((l) => l.features && l.kind === "Worn")
+  )
+    return '<section class="panel"><h3>Your preferences</h3><p>Swipe on a suggestion or mark an outfit worn to start personalizing your picks.</p></section>';
   return (
     '<section class="panel"><h3>Your preferences</h3><p>' +
     esc(c.activity) +
@@ -2053,11 +2128,20 @@ function personalSummary(m, c, w) {
           "</span> ",
       )
       .join("") +
-    "<p>" +
-    signals +
-    " wear ratings · " +
-    s.feedback.filter((e) => !e.worn).length +
-    " first impressions</p></section>"
+    (s.feedback.length
+      ? "<p>" +
+        [
+          signals &&
+            signals + (signals === 1 ? " wear rating" : " wear ratings"),
+          impressions &&
+            impressions +
+              (impressions === 1 ? " first impression" : " first impressions"),
+        ]
+          .filter(Boolean)
+          .join(" · ") +
+        "</p>"
+      : "") +
+    "</section>"
   );
 }
 function outfits() {
@@ -2123,37 +2207,15 @@ function rate(n, d) {
 }
 function insights() {
   let worn = s.logs.filter((l) => l.kind === "Worn"),
-    accepted = worn.filter((l) => l.suggested),
     used = new Set(worn.flatMap((l) => l.ids)),
     events = s.feedback,
     comfort = events.filter(
       (e) => e.worn && ["Comfortable", "Cold", "Hot"].includes(e.reason),
     ),
-    good = (a) => a.filter((e) => e.reason === "Comfortable").length;
-  const stats = [
-    ["Pieces worn", rate(used.size, s.items.length)],
-    ["Confirmed wears", worn.length],
-    ["Distinct looks", new Set(worn.map((l) => key(l.ids))).size],
-    [
-      "Comfort · " + comfort.length + " reports",
-      rate(good(comfort), comfort.length),
-    ],
-    [
-      "Days accepted",
-      rate(
-        new Set(accepted.map((l) => l.date)).size,
-        s.views.filter((v) => v.shown).length,
-      ),
-    ],
-    [
-      "Refreshes / acceptance",
-      accepted.length
-        ? (accepted.reduce((a, l) => a + l.regen, 0) / accepted.length).toFixed(
-            1,
-          )
-        : "—",
-    ],
-  ];
+    stats = [
+      ["Wardrobe worn", rate(used.size, s.items.length)],
+      ["Outfits worn", worn.length],
+    ];
   let model = s.model.weights,
     readable = (k) =>
       k
@@ -2178,7 +2240,6 @@ function insights() {
     personalSummary(model, context(day()), getWeather(day())) +
     '<div class="grid">' +
     stats
-      .slice(0, 2)
       .map(
         ([k, v]) =>
           '<div class="panel"><span class="stat">' +
@@ -2289,13 +2350,17 @@ async function restore(file) {
     confirm(
       "Replace current profile with " +
         data.items.length +
-        " pieces and " +
+        (data.items.length === 1 ? " piece and " : " pieces and ") +
         data.logs.length +
-        " outfits? Export current data first if needed.",
+        (data.logs.length === 1 ? " outfit?" : " outfits?") +
+        " Export current data first if needed.",
     )
   ) {
     reset();
     request++;
+    loading = false;
+    locationIssue = "";
+    lastFix = 0;
     await save((x) => {
       for (let k of Object.keys(x)) delete x[k];
       Object.assign(x, data);
@@ -2497,14 +2562,15 @@ function render() {
     !s.views.some((v) => v.date === day()) &&
     !loading
   ) {
-    let ids = shown.ids;
+    const ids = shown.ids,
+      gaps = shown.warnings.filter((a) => a !== "Weather unavailable");
     save(
       (x) =>
         x.views.push({
           date: day(),
           ids,
           shown: true,
-          gaps: shown.warnings.filter((a) => a !== "Weather unavailable"),
+          gaps,
         }),
       "",
       false,
@@ -2599,14 +2665,27 @@ async function start() {
     r.onerror = () => no(r.error);
   });
   await load(false);
-  let now = day();
+  function rollover() {
+    if (
+      document.hidden ||
+      modal.open ||
+      prefs.open ||
+      inFlight ||
+      busy ||
+      date === day()
+    )
+      return;
+    date = day();
+    reset();
+    render();
+    refresh(true);
+  }
+  setInterval(rollover, 60000);
+  for (const overlay of [modal, prefs])
+    overlay.addEventListener("close", rollover);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !modal.open) {
-      if (now !== day()) {
-        now = date = day();
-        reset();
-        render();
-      }
+      rollover();
       refresh();
     }
   });

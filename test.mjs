@@ -320,3 +320,94 @@ test("saved looks with accessories outrank close alternatives but honor exclusio
     !rank(profile, c, wx(28), [], [], [key(ids)]).some((r) => r.k === key(ids)),
   );
 });
+
+test("occasion differentiates equally warm clothes with inferred traits", () => {
+  const state = {
+    ...fresh(),
+    items: [
+      g("plain", "Top", 1),
+      g("oxford", "Top", 1),
+      g("gym", "Top", 1),
+      g("pants", "Bottom", 1),
+    ],
+  };
+  assert(best(20, state).ids.includes("oxford"));
+  assert(
+    rank(state, { ...c, activity: "Exercise" }, wx(20))[0].ids.includes("gym"),
+  );
+});
+test("style impressions fade and worn feedback is stronger", () => {
+  const e = {
+    ids: ["a"],
+    reason: "Style",
+    swipe: true,
+    coreIds: ["a"],
+    features: { Color: [" Navy "] },
+    activity: "Office",
+  };
+  const strength = (events) => Math.abs(learn(events)["Color navy"]);
+  assert(strength([{ ...e, worn: true }]) > strength([e]));
+  assert(
+    strength([e, ...Array(100).fill({ ids: ["b"], reason: "Like" })]) < 0.01,
+  );
+});
+test("a recent rejection outweighs the favorite bonus and cancels implicit praise", () => {
+  const state = {
+    ...fresh(),
+    items: [
+      g("blue", "Dress", 2, { color: "Blue" }),
+      g("red", "Dress", 2, { color: "Red" }),
+    ],
+    logs: [{ id: "fav", kind: "Saved", ids: ["red"], date: day() }],
+  };
+  assert.deepEqual(best(20, state).ids, ["red"]);
+  const features = { Color: ["Red"] };
+  state.logs.push({
+    id: "wear",
+    kind: "Worn",
+    date: day(),
+    ids: ["red"],
+    features,
+  });
+  state.feedback.push({
+    ids: ["red"],
+    reason: "Style",
+    worn: true,
+    features,
+    log: "wear",
+  });
+  assert.deepEqual(best(20, state).ids, ["blue"]);
+  assert.equal(learn(state.feedback, state.logs)["Color red"], -0.48);
+});
+test("disabled rotation does not penalize today's outfit", () => {
+  const state = { ...fresh(), items: [g("a", "Dress", 2), g("b", "Dress", 2)] };
+  state.prefs.rotation = 0;
+  const ids = best(20, state).ids;
+  state.logs.push({ id: "l", kind: "Worn", date: day(), ids });
+  assert.deepEqual(best(20, state).ids, ids);
+});
+test("invalid settings and duplicate history cannot replace a profile", () => {
+  const state = fresh();
+  state.prefs.rotation = "invalid";
+  assert.throws(() => migrate(state));
+  state.prefs.rotation = 5;
+  state.items = [g("a", "Dress", 2)];
+  state.logs = Array(2).fill({
+    id: "l",
+    kind: "Worn",
+    date: day(),
+    ids: ["a"],
+  });
+  assert.throws(() => migrate(state));
+});
+test("partial forecasts skip missing humidity and require usable temperatures", () => {
+  const h = {
+    time: [day() + "T09:00", day() + "T10:00"],
+    temperature_2m: [14, 16],
+    relative_humidity_2m: [null, 80],
+  };
+  const context = { start: 8, end: 18 };
+  assert.equal(weather(h, day(), context), null);
+  h.apparent_temperature = [12, 15];
+  assert.equal(weather(h, day(), context).humidity, 80);
+});

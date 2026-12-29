@@ -227,6 +227,7 @@ export async function isolate(file) {
   }
 }
 function closest(r, g, b) {
+  if (b < 100 && b - r > 15 && b - g > 9 && b > 1.35 * r) return "Navy";
   if (g - r > 19 && b - r > 19 && Math.abs(g - b) < 17 && g < 145)
     return "Teal";
   let colors = {

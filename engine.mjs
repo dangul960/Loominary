@@ -32,6 +32,8 @@ export function fresh() {
   };
 }
 export function migrate(o) {
+  if (!o || typeof o !== "object" || !Array.isArray(o.items))
+    throw Error("Invalid backup");
   if (o.version === 1)
     o = {
       ...fresh(),
@@ -40,6 +42,7 @@ export function migrate(o) {
       prefs: { ...fresh().prefs, ...o.prefs },
       version: 2,
     };
+  const itemIds = new Set(o.items.map((i) => i?.id));
   const valid = (x) => typeof x === "string" && /^[\w-]+$/.test(x);
   if (
     !o ||
@@ -48,28 +51,47 @@ export function migrate(o) {
     !o.prefs ||
     !o.contexts ||
     !["items", "logs", "feedback", "views"].every((k) => Array.isArray(o[k])) ||
-    new Set(o.items.map((i) => i.id)).size !== o.items.length ||
+    itemIds.size !== o.items.length ||
     o.items.some(
       (i) =>
         !valid(i.id) ||
         !types.includes(i.type) ||
         typeof i.name !== "string" ||
         !Number.isFinite(+i.heat) ||
+        (i.weatherMode === "specific" &&
+          (!Number.isFinite(+i.season) || i.season < 0 || i.season > 100)) ||
+        ["color", "style", "material", "pattern", "fit"].some(
+          (k) => i[k] != null && typeof i[k] !== "string",
+        ) ||
         (i.photo && !/^data:image\/(jpeg|webp|png);base64,/.test(i.photo)),
     ) ||
     [...o.logs, ...o.feedback, ...o.views].some(
-      (l) =>
-        !Array.isArray(l.ids) ||
-        !l.ids.every((id) => o.items.some((i) => i.id === id)),
+      (l) => !Array.isArray(l.ids) || !l.ids.every((id) => itemIds.has(id)),
     )
   )
     throw Error("Invalid or unsupported backup");
   if (
     !["F", "C"].includes(o.prefs.unit) ||
     typeof o.contexts !== "object" ||
+    Array.isArray(o.contexts) ||
+    typeof o.prefs !== "object" ||
+    Array.isArray(o.prefs) ||
+    ["bias", "rotation"].some(
+      (k) => o.prefs[k] != null && !Number.isFinite(+o.prefs[k]),
+    ) ||
+    (o.prefs.loc &&
+      (!Number.isFinite(o.prefs.loc.latitude) ||
+        !Number.isFinite(o.prefs.loc.longitude))) ||
+    new Set(o.logs.map((l) => l.id)).size !== o.logs.length ||
+    new Set(o.feedback.map((e) => e.id)).size !== o.feedback.length ||
     Object.values(o.contexts).some(
       (c) =>
-        !c || typeof c !== "object" || (c.ban && typeof c.ban !== "string"),
+        !c ||
+        typeof c !== "object" ||
+        ["start", "end", "walk", "room", "form", "code"].some(
+          (k) => c[k] != null && !Number.isFinite(+c[k]),
+        ) ||
+        (c.ban && typeof c.ban !== "string"),
     ) ||
     o.logs.some(
       (l) =>
@@ -81,6 +103,7 @@ export function migrate(o) {
     o.feedback.some(
       (e) =>
         !valid(e.id) ||
+        (e.coreIds && !Array.isArray(e.coreIds)) ||
         Object.values(e.features || {}).some((a) => !Array.isArray(a)),
     ) ||
     o.items.some(
@@ -107,7 +130,44 @@ const band = (t) =>
 const trait = (field, value) =>
   field + " " + String(value).trim().toLowerCase();
 const traits = ["Color", "Style", "Pattern", "Formality", "Fit"];
+// Supply usable style defaults without requiring a garment questionnaire.
+export function garmentTraits(i) {
+  const name = i.name || "";
+  const sport =
+    /\b(gym|running|training|workout|athletic|yoga|track|sport|joggers?|leggings?)\b/i.test(
+      name,
+    );
+  const formal =
+    /\b(tuxedo|tux|gown|formal|suit|dress shoes|dress pants)\b/i.test(name);
+  const smart =
+    /\b(chinos?|oxford|loafers?|dress shirt|button[- ]down|blazer|slacks|trousers|polo)\b/i.test(
+      name,
+    );
+  const style =
+    i.style && i.style !== "Any"
+      ? i.style
+      : sport
+        ? "Sport"
+        : formal
+          ? "Business"
+          : smart
+            ? "Classic"
+            : /hoodie|sweatpants/i.test(name)
+              ? "Relaxed"
+              : "Any";
+  const form =
+    i.formOverride ||
+    (+i.form > 1
+      ? +i.form
+      : formal
+        ? 3
+        : smart || style === "Business"
+          ? 2
+          : 1);
+  return { ...i, form: +form, style };
+}
 export function describe(items) {
+  items = items.map(garmentTraits);
   return Object.fromEntries(
     traits.map((k) => [
       k,
@@ -134,8 +194,13 @@ export function learn(events, logs = []) {
     }
   }
   // A confirmed choice is weak evidence. Unselected looks provide no evidence.
+  const rejected = new Set(
+    events
+      .filter((e) => e.log && ["Style", "Dislike"].includes(e.reason))
+      .map((e) => e.log),
+  );
   let worn = logs
-    .filter((l) => l.kind === "Worn" && l.features)
+    .filter((l) => l.kind === "Worn" && l.features && !rejected.has(l.id))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 60);
   worn.forEach((l, j) => features(l, 0.033 * 0.94 ** j));
@@ -175,11 +240,11 @@ export function learn(events, logs = []) {
         );
       continue;
     }
-    if (e.swipe && e.reason === "Style") {
+    if ((e.swipe || e.worn) && !e.item && e.reason === "Style") {
       add("pair " + key(e.ids), -3);
       // A whole look is stronger evidence than any individual attribute.
       for (let id of e.coreIds || []) add("item " + id, -0.52, 1.5);
-      features(e, -0.24);
+      features(e, -0.48 * w);
       continue;
     }
     if (e.item) {
@@ -209,7 +274,8 @@ export function offset(m, z, activity, t) {
   );
 }
 export function weather(h, date, c) {
-  let rows = h?.time
+  if (!Array.isArray(h?.time)) return null;
+  let rows = h.time
     .map((t, i) => (t.startsWith(date) ? i : -1))
     .filter((i) => i >= 0);
   if (!rows?.length) return null;
@@ -219,10 +285,11 @@ export function weather(h, date, c) {
       +h.time[i].slice(11, 13) <= +c.end,
   );
   if (!use.length) return null;
-  const vals = (k, a = use) => a.map((i) => h[k][i]).filter(Number.isFinite);
+  const vals = (k, a = use) => a.map((i) => h[k]?.[i]).filter(Number.isFinite);
   let f = vals("apparent_temperature"),
     temps = vals("temperature_2m", rows);
   if (!temps.length || !f.length) return null;
+  const humidity = vals("relative_humidity_2m");
   return {
     low: Math.min(...temps),
     high: Math.max(...temps),
@@ -231,9 +298,9 @@ export function weather(h, date, c) {
     rain: Math.max(0, ...vals("precipitation_probability")),
     snow: Math.max(0, ...vals("snowfall")),
     wind: Math.max(0, ...vals("wind_speed_10m")),
-    humidity: Math.round(
-      vals("relative_humidity_2m").reduce((a, b) => a + b, 0) / use.length,
-    ),
+    humidity: humidity.length
+      ? Math.round(humidity.reduce((a, b) => a + b, 0) / humidity.length)
+      : null,
   };
 }
 export function fitModel(profile) {
@@ -279,7 +346,8 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     fav = new Set(
       s.logs.filter((l) => l.kind === "Saved").map((l) => key(l.ids)),
     );
-  let active = s.items.filter(
+  const wardrobe = s.items.map(garmentTraits);
+  let active = wardrobe.filter(
     (i) =>
       i.status === "Ready" &&
       !skip.includes(i.id) &&
@@ -305,7 +373,9 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
                 .toLowerCase()
                 .includes(b.trim()),
           )) &&
-      (!+c.code || +i.form >= +c.code),
+      (!+c.code ||
+        !["Top", "Bottom", "Dress", "Shoes"].includes(i.type) ||
+        +i.form >= +c.code),
   );
   if (locks.some((id) => !active.some((i) => i.id === id))) return [];
   let intensity = +c.walk || 0,
@@ -326,16 +396,19 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     wet = w?.rain >= 45 || w?.snow > 0;
   let score = new Map(),
     heat = (i) => Math.max(0, +i.heat + get("heat " + i.id)),
-    recent = new Map();
+    recent = new Map(),
+    previouslyWorn = new Set(wear.flatMap((l) => l.ids));
+  const rotation = Math.max(0, +p.rotation + get("rotation"));
   for (let l of wear) {
+    if (!rotation) break;
     let age = (Date.parse(date) - Date.parse(l.date)) / 86400000;
-    let penalty = Math.max(
-      0,
-      1 - age / Math.max(1, +p.rotation + get("rotation")),
-    );
+    let penalty = Math.max(0, 1 - age / Math.max(1, rotation));
     for (let k of [...l.ids, key(l.ids)])
       recent.set(k, (recent.get(k) || 0) + penalty);
   }
+  const occasionForm =
+    { Office: 2, Dinner: 2, Event: 2, Exercise: 1, Travel: 1 }[c.activity] || 1;
+  const preferredForm = +c.form || occasionForm;
   for (let i of active) {
     let basic = !["Top", "Bottom", "Dress"].includes(i.type);
     // Legacy pieces retain their limits until the owner chooses a mode.
@@ -361,11 +434,12 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
           }, 0),
           1.6,
         ) +
-        (p.style !== "Any" && p.style === i.style ? 0.65 : 0) -
-        Math.abs(+i.form - (+c.form || 1)) * 0.8 -
+        (p.style !== "Any" && p.style === i.style ? 0.65 : 0) +
+        (c.activity === "Exercise" && i.style === "Sport" ? 1.6 : 0) -
+        Math.abs(+i.form - preferredForm) * (basic ? 0.35 : 0.8) -
         (recent.get(i.id) || 0) * (basic ? 0.28 : 1.4) -
         Math.min(2, range * 0.09) +
-        (wear.some((l) => l.ids.includes(i.id)) ? 0 : 0.14),
+        (!rotation || previouslyWorn.has(i.id) ? 0 : 0.14),
     );
   }
   const group = (t) => active.filter((i) => i.type === t),
@@ -402,9 +476,9 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
           col &&
           !/black|white|gray|grey|beige|navy|cream|tan|brown|ivory/i.test(col)
         )
-          colors.add(col);
+          colors.add(col.trim().toLowerCase());
       if (i.type === "Shoes") boots = i.water === "Yes";
-      else if (["Coat", "Top", "Dress"].includes(i.type)) {
+      else if (["Coat", "Midlayer", "Top", "Dress"].includes(i.type)) {
         protect ||= i.water === "Yes";
         wind ||= i.wind === "Yes";
       }
@@ -616,7 +690,11 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   if (list.length && fav.size) {
     const best = list[0];
     for (const r of list) {
-      if (fav.has(r.k) && r.warnings.every((w) => best.warnings.includes(w)))
+      if (
+        fav.has(r.k) &&
+        get("pair " + r.k) >= -0.1 &&
+        r.warnings.every((w) => best.warnings.includes(w))
+      )
         r.v += 3;
     }
     list.sort((a, b) => b.v - a.v);

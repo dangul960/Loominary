@@ -346,7 +346,7 @@ a {
   gap: 0 12px;
 }
 .mini {
-  max-width: 170px;
+  max-width: 128px;
   margin: auto;
 }
 .selected {
