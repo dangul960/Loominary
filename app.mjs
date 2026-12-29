@@ -70,7 +70,18 @@ function btn(label, fn, cls = "", title = "") {
     "</button>"
   );
 }
+// Android vibrates from script. iOS has no vibration API, and only ticks when a
+// finger really toggles a native switch, so selection buttons get one on top.
+const buzz = () => navigator.vibrate?.(15);
+const tappable = (button) =>
+  !navigator.vibrate && matchMedia("(pointer: coarse)").matches
+    ? '<span class="tap">' +
+      button +
+      '<label aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>'
+    : button;
 document.onclick = async (e) => {
+  if (e.target.matches(".tap input"))
+    return e.target.closest(".tap").querySelector("button").click();
   let b = e.target.closest("button[data-i]");
   if (b && !b.disabled) {
     b.disabled = true;
@@ -815,10 +826,15 @@ function today() {
             "primary wide",
           )
         : date === day()
-          ? btn(
-              "Wear this",
-              () => log(chosen.ids, "Worn", false, date, chosen),
-              "primary wide",
+          ? tappable(
+              btn(
+                "Wear this",
+                () => {
+                  buzz();
+                  return log(chosen.ids, "Worn", false, date, chosen);
+                },
+                "primary wide",
+              ),
             )
           : btn("Edit plan", () => builder(chosen.ids, chosen), "primary wide"))
     );
@@ -914,13 +930,14 @@ function card(r, c, w, undo) {
     (warning ? '<small class="warn">' + esc(warning) + "</small>" : "") +
     '<span id="motion" aria-hidden="true"></span></article>' +
     '<div class="gestures">' +
-    btn("← Too cold", () => swipe("Cold"), "plain") +
-    btn("↓ Not my style", () => swipe("Style"), "plain") +
-    btn("Too hot →", () => swipe("Hot"), "plain") +
+    tappable(btn("← Too cold", () => swipe("Cold"), "plain")) +
+    tappable(btn("↓ Not my style", () => swipe("Style"), "plain")) +
+    tappable(btn("Too hot →", () => swipe("Hot"), "plain")) +
     "</div>" +
-    btn(
+    tappable(btn(
       icon("check") + (date === day() ? "Wear this" : "Plan look"),
       async () => {
+        buzz();
         const kind = date === day() ? "Worn" : "Planned";
         let existing = s.logs.find(
           (l) => l.date === date && l.kind === "Planned",
@@ -930,7 +947,7 @@ function card(r, c, w, undo) {
         render();
       },
       "primary wide wear",
-    )
+    ))
   );
 }
 function options(r, c, w) {
@@ -994,6 +1011,7 @@ function motion(deck, reason, amount = 1) {
 async function swipe(reason) {
   if (!shown || inFlight || !$("#deck")) return;
   inFlight = true;
+  buzz();
   let r = shown,
     id = uid(),
     deck = $("#deck"),
@@ -1948,7 +1966,10 @@ function outfits() {
           '<div class="line">' +
           (l.kind === "Worn"
             ? btn("Check in", () => feedback(l.ids, l))
-            : btn("Wear today", () => log(l.ids, "Worn", false, day()))) +
+            : tappable(btn("Wear today", () => {
+                buzz();
+                return log(l.ids, "Worn", false, day());
+              }))) +
           btn(icon("edit"), () => builder(l.ids, l), "plain", "Edit") +
           btn(icon("copy"), () => builder(l.ids), "plain", "Duplicate") +
           btn(

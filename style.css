@@ -1117,7 +1117,6 @@ html {
   --tint: #eee8f6;
   --action: #392742;
   --actionText: #fff;
-  --rail: #ffffff;
   --gutter: #ede8ed;
   --app-width: min(100%, 520px);
   color-scheme: light;
@@ -1135,7 +1134,6 @@ html[data-theme="dark"] {
   --tint: #48355d;
   --action: #ddc1fa;
   --actionText: #251333;
-  --rail: #221d2b;
   --gutter: #0e0c12;
 }
 html,
@@ -1204,16 +1202,18 @@ body {
 #frame > nav {
   position: static;
   transform: none;
-  padding: 5px 8px max(5px, env(safe-area-inset-bottom));
-  background: var(--rail);
-  box-shadow: 0 -5px 24px #30103e05;
+  padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+  background: var(--canvas);
+  border: 0;
+  box-shadow: none;
   flex: none;
 }
 #frame nav button {
   flex-direction: column;
-  padding: 7px 0;
-  gap: 4px;
-  font-size: 11px;
+  padding: 10px 0;
+  min-height: 68px;
+  gap: 5px;
+  font-size: 12px;
 }
 #frame .grid,
 dialog .grid {
@@ -1226,7 +1226,7 @@ dialog .grid {
   height: clamp(
     140px,
     calc(
-      100dvh - 545px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+      100dvh - 560px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
     ),
     360px
   );
@@ -1539,7 +1539,7 @@ dialog::backdrop {
   #frame .flat {
     height: clamp(
       135px,
-      calc(100dvh - 500px - env(safe-area-inset-bottom)),
+      calc(100dvh - 515px - env(safe-area-inset-bottom)),
       220px
     );
   }
@@ -1549,7 +1549,7 @@ dialog::backdrop {
 }
 @media (max-height: 640px) {
   #frame .flat {
-    height: clamp(108px, calc(100dvh - 444px), 160px);
+    height: clamp(108px, calc(100dvh - 459px), 160px);
   }
   #frame > header {
     padding-block: 8px 2px;
@@ -1629,4 +1629,30 @@ dialog p {
   #frame {
     --bar-top: calc(env(safe-area-inset-top, 0px) + 8px);
   }
+}
+
+/* Invisible switch over a button, so a real tap gives an iOS haptic tick. */
+.tap {
+  display: grid;
+  position: relative;
+}
+.tap > label {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.tap input[type="checkbox"] {
+  appearance: auto;
+  position: absolute;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+}
+.tap:active > button:not(:disabled) {
+  transform: scale(0.97);
 }
