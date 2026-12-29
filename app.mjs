@@ -1530,6 +1530,37 @@ async function deletePieces(ids) {
     count === 1 ? "Piece deleted" : "Pieces deleted",
   );
 }
+const fabrics = [
+  "Cashmere",
+  "Cotton",
+  "Cotton jersey",
+  "Denim",
+  "Fleece",
+  "Knit",
+  "Leather",
+  "Linen",
+  "Mesh",
+  "Nylon",
+  "Polyester",
+  "Rayon",
+  "Silk",
+  "Spandex",
+  "Suede",
+  "Twill",
+  "Wool",
+  "Wool blend",
+  "Woven cotton",
+  "Woven fabric",
+];
+const customChoice = "__custom__";
+function garmentChoice(label, key, value, choices) {
+  const custom = value && !choices.includes(value);
+  return sel(label, key, custom ? customChoice : value || "", [
+    ["", "—"],
+    ...choices,
+    [customChoice, "Custom…"],
+  ]);
+}
 function edit(i = { type: "" }, queue = []) {
   let files = queue,
     src = i.photo,
@@ -1609,20 +1640,22 @@ function edit(i = { type: "" }, queue = []) {
         ]),
       ) +
       fields(
-        input(
-          "Style",
-          "style",
-          i.style || "",
-          "text",
-          'maxlength="60" placeholder="e.g. Classic"',
-        ),
-        input(
-          "Fabric",
-          "material",
-          i.material || "",
-          "text",
-          'maxlength="60" placeholder="e.g. Cotton"',
-        ),
+        garmentChoice("Style", "style", i.style, style.slice(1)),
+        garmentChoice("Fabric", "material", i.material, fabrics),
+      ) +
+      input(
+        "Custom style",
+        "customStyle",
+        i.style || "",
+        "text",
+        'maxlength="60" placeholder="Enter style"',
+      ) +
+      input(
+        "Custom fabric",
+        "customFabric",
+        i.material || "",
+        "text",
+        'maxlength="60" placeholder="Enter fabric"',
       ) +
       '<div class="resistance">' +
       [
@@ -1663,6 +1696,10 @@ function edit(i = { type: "" }, queue = []) {
         throw Error("Wait for a valid cutout or discard this photo.");
       if (!o.type) throw Error("Choose a garment category.");
       o.color = o.color.trim();
+      if (o.style === customChoice) o.style = o.customStyle;
+      if (o.material === customChoice) o.material = o.customFabric;
+      delete o.customStyle;
+      delete o.customFabric;
       o.material = o.material.trim();
       o.style = o.style.trim();
       o.style =
@@ -1730,6 +1767,23 @@ function edit(i = { type: "" }, queue = []) {
     submit = form.querySelector("button:not([type])"),
     cancel = form.querySelector("#cancelCut");
   const category = el.namedItem("type");
+  for (const [key, customKey] of [
+    ["style", "customStyle"],
+    ["material", "customFabric"],
+  ]) {
+    const choice = el.namedItem(key),
+      entry = el.namedItem(customKey);
+    if (choice.value !== customChoice) entry.value = "";
+    function syncCustom() {
+      const active = choice.value === customChoice;
+      entry.closest("label").hidden = !active;
+      entry.disabled = !active;
+      entry.required = active;
+      entry.pattern = ".*\\S.*";
+    }
+    choice.addEventListener("change", syncCustom);
+    syncCustom();
+  }
   const fieldsToFill = [
     "name",
     "color",
