@@ -1595,7 +1595,35 @@ function edit(i = { type: "" }, queue = []) {
       '</div><div id="seasonScale" hidden><div class="row"><span>Cold</span><output></output><span>Hot</span></div><input aria-label="Preferred weather" type="range" name="season" min="0" max="100" step="1" value="' +
       (i.season ?? 50) +
       '"></div></fieldset>' +
-      input("Color", "color", i.color, "text", 'placeholder="e.g. Navy blue"') +
+      fields(
+        input(
+          "Color",
+          "color",
+          i.color,
+          "text",
+          'placeholder="e.g. Navy blue"',
+        ),
+        sel("Dress code", "formOverride", i.formOverride || "", [
+          ["", "Automatic"],
+          ...forms,
+        ]),
+      ) +
+      fields(
+        input(
+          "Style",
+          "style",
+          i.style || "",
+          "text",
+          'maxlength="60" placeholder="e.g. Classic"',
+        ),
+        input(
+          "Fabric",
+          "material",
+          i.material || "",
+          "text",
+          'maxlength="60" placeholder="e.g. Cotton"',
+        ),
+      ) +
       '<div class="resistance">' +
       [
         ["water", "Water resistant"],
@@ -1613,27 +1641,6 @@ function edit(i = { type: "" }, queue = []) {
         )
         .join("") +
       "</div>" +
-      '<details id="attributes" ' +
-      (i.id ? "" : "hidden") +
-      "><summary>Style & fabric</summary>" +
-      input(
-        "Fabric (estimate)",
-        "material",
-        i.material || "",
-        "text",
-        'maxlength="60"',
-      ) +
-      fields(
-        sel("Style", "style", i.style || "", [
-          ["", "Automatic"],
-          ...style.slice(1),
-        ]),
-        sel("Dress code", "formOverride", i.formOverride || "", [
-          ["", "Automatic"],
-          ...forms,
-        ]),
-      ) +
-      "</details>" +
       (i.id
         ? btn(
             "Build around this piece",
@@ -1656,6 +1663,11 @@ function edit(i = { type: "" }, queue = []) {
         throw Error("Wait for a valid cutout or discard this photo.");
       if (!o.type) throw Error("Choose a garment category.");
       o.color = o.color.trim();
+      o.material = o.material.trim();
+      o.style = o.style.trim();
+      o.style =
+        style.find((value) => value.toLowerCase() === o.style.toLowerCase()) ??
+        o.style;
       o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
       const specific = o.weatherMode === "specific";
       if (
@@ -1717,8 +1729,7 @@ function edit(i = { type: "" }, queue = []) {
     refine = form.querySelector("#refine"),
     submit = form.querySelector("button:not([type])"),
     cancel = form.querySelector("#cancelCut");
-  const category = el.namedItem("type"),
-    attributes = $("#attributes");
+  const category = el.namedItem("type");
   const fieldsToFill = [
     "name",
     "color",
@@ -1759,11 +1770,6 @@ function edit(i = { type: "" }, queue = []) {
           .forEach((r) => (r.checked = false));
       } else el.namedItem(key).value = values[key];
     }
-    attributes.hidden =
-      !i.id &&
-      !suggestion &&
-      !el.namedItem("material").value &&
-      !el.namedItem("style").value;
     showScale();
   }
   function state(text, loading = false, error = false) {
