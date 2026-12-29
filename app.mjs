@@ -947,7 +947,6 @@ function today() {
       [1, 4, 7].map((tile) => pic({ tile })).join("") +
       "</div><h2>Start with one outfit</h2><p>Add a top and bottom or a dress to get your first suggestion.</p>" +
       btn(icon("plus") + "Add clothes", () => edit(), "wide addPiece") +
-      btn("Explore sample wardrobe", () => load(true), "plain wide") +
       "</section>"
     );
   const chosen = s.logs.find((l) => l.date === date && l.kind === "Worn");
