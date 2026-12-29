@@ -205,3 +205,103 @@ test("style and thermal learning stay separate", () => {
     ] > 0,
   );
 });
+import { fitModel, direction, nearestCity } from "./engine.mjs";
+test("gesture directions exclude taps, upward and diagonal movement", () => {
+  assert.deepEqual(
+    [
+      [-88, 10],
+      [83, 2],
+      [4, 78],
+      [0, -120],
+      [25, 5],
+      [60, 61],
+    ].map(([x, y]) => direction(x, y)),
+    ["Cold", "Hot", "Style", null, null, null],
+  );
+});
+test("each temperature response changes the next recommendation in the requested direction", () => {
+  let w = wx(17),
+    first = rank(s, c, w)[0];
+  for (let reason of ["Cold", "Hot"]) {
+    const a = structuredClone(s);
+    a.feedback.push({
+      swipe: true,
+      reason,
+      ids: first.ids,
+      zone: "Outside",
+      activity: c.activity,
+      temp: 17,
+    });
+    a.model = fitModel(a);
+    const after = rank(
+      a,
+      {
+        ...c,
+        change: { reason, ids: first.ids },
+        tune: reason === "Cold" ? "Warmer" : "Cooler",
+      },
+      w,
+      [],
+      [],
+      [first.k],
+    )[0];
+    assert(after.k !== first.k);
+    assert(
+      reason === "Cold" ? after.total > first.total : after.total < first.total,
+    );
+    assert.equal(
+      Math.sign(a.model.weights.sensitivity),
+      reason === "Cold" ? 1 : -1,
+    );
+  }
+});
+test("style swipe changes the learned ranking after serialization and undo reverses it", () => {
+  let a = {
+    ...fresh(),
+    items: [
+      g("a", "Top", 1, { color: "Blue" }),
+      g("b", "Top", 1, { color: "Red" }),
+      g("c", "Bottom", 1),
+    ],
+  };
+  let first = best(17, a);
+  a.feedback.push({
+    id: "swipe1",
+    swipe: true,
+    ids: first.ids,
+    coreIds: first.ids,
+    reason: "Style",
+    activity: "Office",
+    features: describe([a.items[0]]),
+  });
+  a.model = fitModel(a);
+  let restored = migrate(JSON.parse(JSON.stringify(a)));
+  assert(restored.model.weights["Color blue"] < 0);
+  assert.notEqual(best(17, restored).k, first.k);
+  restored.feedback.pop();
+  restored.model = fitModel(restored);
+  assert.equal(best(17, restored).k, first.k);
+});
+test("city lookup uses local coordinates with a distance limit", () => {
+  const towns = [
+    [38881, -77104, "Arlington", 200000],
+    [38900, -77030, "Washington", 650000],
+  ];
+  assert.equal(nearestCity(towns, 38.88, -77.1), "Arlington");
+  assert.equal(nearestCity(towns, 0, 0), null);
+});
+test("no repeats in a one-outfit wardrobe", () => {
+  let a = { ...fresh(), items: [g("dress", "Dress", 2)] },
+    r = best(18, a);
+  assert.equal(
+    rank(
+      a,
+      { ...c, change: { ids: r.ids, reason: "Style" } },
+      wx(18),
+      [],
+      [],
+      [r.k],
+    ).length,
+    0,
+  );
+});

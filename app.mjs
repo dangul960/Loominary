@@ -7,6 +7,9 @@ import {
   migrate,
   rank,
   learn,
+  fitModel,
+  direction,
+  nearestCity,
   describe,
   offset,
   thermal,
@@ -24,6 +27,7 @@ const paths = {
   Wardrobe: "M9 7a3 3 0 1 1 4 3q-1 0-1 2L2 18v1h20v-1l-10-6",
   Outfits: "M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5",
   Insights: "M4 20V10m8 10V4m8 16v-7",
+  Gear: "M10 2h4l.6 2.7 2 .9L19 4l2 3-1.8 2.1.6 2.2L22 12v3l-2.7.6-1.1 1.8.8 2.6-3 1.6-1.8-1.9-2.2.3-1 2H8l-.6-2.7-1.8-1.1-2.6.6-1.4-3 1.9-1.7-.2-2.2L2 11V8l2.7-.5 1-1.8L5 3.5 8 2.2 10 4z M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   Settings:
     "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   heart: "M12 21L3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z",
@@ -184,15 +188,15 @@ const cel = (x) =>
 const temp = (x) => f(x) + "°" + s.prefs.unit;
 const ready = () => s.items.filter((i) => i.status === "Ready");
 function reset() {
+  clearSession();
   brief = "";
-  seen = [];
-  regen = 0;
   locks = [];
   skip = [];
   tune = "";
 }
 function go(t) {
   tab = t;
+  toast("");
   selecting = false;
   selected = [];
   modal.close();
@@ -210,13 +214,14 @@ function read() {
   });
 }
 async function save(fn, msg, redraw = true) {
-  if (busy) throw Error("Saving, try again in a moment.");
+  if (busy) throw Error("Another change is saving. Try again in a moment.");
   busy = true;
   try {
     let next = structuredClone(s);
     fn(next);
     next.rev = (s.rev || 0) + 1;
     migrate(next);
+    next.model = fitModel(next);
     await new Promise((ok, no) => {
       let tx = db.transaction("store", "readwrite"),
         st = tx.objectStore("store"),
@@ -291,6 +296,7 @@ async function load(mode) {
   lastFix = 0;
   request++;
   s = migrate((await read()) || (demo ? sample() : fresh()));
+  s.model = fitModel(s);
   reset();
   date = day();
   search = "";
@@ -314,6 +320,18 @@ const forecast = (loc) =>
   );
 let locationIssue = "",
   lastFix = 0;
+let cities;
+async function labelCity(loc) {
+  try {
+    cities ??= await json("./cities.json");
+    return (
+      nearestCity(cities, loc.latitude, loc.longitude) || "Current location"
+    );
+  } catch {
+    return "Current location";
+  }
+}
+let asked = false;
 async function locate() {
   if (!navigator.geolocation) throw Error("Device location is unavailable.");
   const position = await new Promise((resolve, reject) =>
@@ -338,15 +356,12 @@ async function locate() {
   };
 }
 async function refresh(force = false, enable = false) {
-  if (demo || (loading && !force)) return;
+  if (demo || inFlight || (loading && !force)) return;
   let loc = s.prefs.loc,
     id = ++request;
   if (!loc && !enable) {
-    const permission = await navigator.permissions
-      ?.query({ name: "geolocation" })
-      .catch(() => null);
-    if (id !== request || permission?.state !== "granted" || s.prefs.manual)
-      return;
+    if (s.prefs.manual || asked) return;
+    asked = true;
     enable = true;
   }
   const fresh = Date.now() - s.cache?.at < 3600000;
@@ -367,8 +382,7 @@ async function refresh(force = false, enable = false) {
       } catch (err) {
         if (id !== request) return;
         locationIssue = err.message;
-        if (enable && !modal.open && tab === "Today")
-          locationSheet(false, err.message);
+        if (force && enable && !modal.open) locationSheet(false, err.message);
         return;
       }
       if (id !== request) return;
@@ -376,11 +390,14 @@ async function refresh(force = false, enable = false) {
       lastFix = Date.now();
       const moved =
         !loc?.auto ||
-        Math.abs(next.latitude - loc.latitude) > 0.02 ||
-        Math.abs(next.longitude - loc.longitude) > 0.02;
+        loc.name === "Current location" ||
+        next.latitude !== loc.latitude ||
+        next.longitude !== loc.longitude;
       if (!moved && !force && fresh) return;
       if (moved) {
         loc = next;
+        loc.name = await labelCity(next);
+        if (id !== request) return;
         await save(
           (x) => {
             x.prefs.loc = loc;
@@ -407,7 +424,8 @@ async function refresh(force = false, enable = false) {
   } finally {
     if (id === request) {
       loading = false;
-      if (!modal.open && ["Today", "Settings"].includes(tab)) render();
+      if (!modal.open && !inFlight && ["Today", "Settings"].includes(tab))
+        render();
     }
   }
 }
@@ -438,7 +456,7 @@ function locationSheet(trip, issue = "") {
           (s.prefs.loc ? btn("Clear location", forgetLocation, "wide") : "")
         : "") +
       input("City or postal code", "q", "", "text", "required") +
-      "<p>Searches and coordinates go to Open-Meteo. Photos stay here.</p>",
+      "<p>City labels come from GeoNames. Searches and rounded coordinates go to Open-Meteo.</p>",
     async (o) => {
       let data = await json(
         "https://geocoding-api.open-meteo.com/v1/search?count=7&name=" +
@@ -529,6 +547,9 @@ function adjust(which) {
         sel("Mostly", "exposure", c.exposure, ["Mixed", "Indoors", "Outside"]),
         sel("Style level", "form", c.form, forms),
         sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
+      ) +
+      "<details><summary>Timing & restrictions</summary>" +
+      fields(
         sel(
           "Leave at",
           "start",
@@ -560,6 +581,7 @@ function adjust(which) {
         "ban",
         c.ban,
       ) +
+      "</details>" +
       (which
         ? ""
         : sel("Remember for", "scope", "date", [
@@ -616,222 +638,239 @@ function getWeather(d = date) {
     : weather(s.cache?.h, d, context(d));
 }
 function sky(w) {
-  let stale = Date.now() - s.cache?.at > 3600000;
-  return (
-    '<section class="sky">' +
+  const stale = Date.now() - s.cache?.at > 3600000;
+  const city = demo
+    ? "Sample forecast"
+    : s.prefs.loc?.name || (loading ? "Locating…" : "Choose city");
+  let subtitle = w
+    ? f(w.low) +
+      "° – " +
+      temp(w.high) +
+      "  ·  " +
+      (w.snow ? "Snow" : w.rain + "% precip.")
+    : "";
+  if (!w)
+    subtitle = loading
+      ? "Checking the forecast…"
+      : locationIssue ||
+        (s.prefs.loc
+          ? "Forecast unavailable"
+          : "Enable location for local weather");
+  else if (locationIssue) subtitle += " · Last location";
+  else if (!demo && stale) subtitle += " · Cached";
+  return btn(
     art +
-    '<div><div class="upper">' +
-    esc(
-      demo
-        ? "Sample forecast"
-        : locationIssue && s.prefs.loc?.auto
-          ? "Last known location"
-          : s.prefs.loc?.name || "Local weather",
-    ) +
-    "</div>" +
-    (w
-      ? '<div class="degree">' +
-        temp(w.high) +
-        " <small>high · " +
-        temp(w.low) +
-        " low</small></div><small>Feels like " +
-        f(w.cold) +
-        "–" +
-        temp(w.hot) +
-        " · " +
-        w.rain +
-        "% precip." +
-        (w.snow ? " · Snow" : "") +
-        "</small><small> " +
-        Math.round(w.wind * (s.prefs.unit === "F" ? 0.621 : 1)) +
-        (s.prefs.unit === "F" ? " mph" : " km/h") +
-        " wind · " +
-        w.humidity +
-        "% humidity</small>"
-      : "<h3>" +
-        (loading
-          ? "Updating…"
-          : s.prefs.loc
-            ? "Forecast unavailable"
-            : "Dress for the day") +
-        "</h3>") +
-    (!demo
-      ? (!s.prefs.loc
-          ? btn(
-              loading ? "Locating…" : "Use my location",
-              useLocation,
-              "tiny",
-            ) + " "
-          : "") +
-        btn(
-          !s.prefs.loc
-            ? "Choose city"
-            : loading
-              ? "Updating…"
-              : s.cache
-                ? (stale ? "Stale · " : "Updated ") +
-                  new Date(s.cache.at).toLocaleString() +
-                  " ↻"
-                : "Retry",
-          () =>
-            s.prefs.loc && !locationIssue
-              ? refresh(true)
-              : locationSheet(false, locationIssue),
-          "tiny",
-        )
-      : "") +
-    (!demo && !s.prefs.loc
-      ? "<small>Approximate coordinates go to Open-Meteo.</small>"
-      : "") +
-    (locationIssue
-      ? "<small>" +
-        esc(locationIssue) +
-        " " +
-        btn("Choose city", () => locationSheet(), "tiny") +
-        "</small>"
-      : "") +
-    (date !== day() ? "<small>Forecast may change</small>" : "") +
-    "</div></section>"
+      '<span class="forecast"><b>' +
+      esc(city) +
+      "</b><span>" +
+      esc(subtitle) +
+      "</span></span>",
+    () => weatherSheet(w),
+    "sky",
+    "Weather and location",
   );
 }
+function weatherSheet(w) {
+  const loc = s.prefs.loc;
+  sheet(
+    demo ? "Sample forecast" : loc?.name || "Local weather",
+    (w
+      ? "<h3>Feels like " +
+        f(w.cold) +
+        "° – " +
+        temp(w.hot) +
+        "</h3><p>" +
+        w.rain +
+        "% precipitation · " +
+        w.humidity +
+        "% humidity · " +
+        Math.round(w.wind * (s.prefs.unit === "F" ? 0.621 : 1)) +
+        (s.prefs.unit === "F" ? " mph" : " km/h") +
+        " wind</p>"
+      : "") +
+      (date !== day() ? "<p>Forecasts may change.</p>" : "") +
+      (demo
+        ? "<p>Exit the demo for local weather.</p>"
+        : (locationIssue
+            ? '<p class="warn">' + esc(locationIssue) + "</p>"
+            : "") +
+          (s.cache
+            ? "<p>Updated " + new Date(s.cache.at).toLocaleString() + "</p>"
+            : "") +
+          (loc?.auto
+            ? btn("Refresh location", useLocation, "wide primary")
+            : btn("Use my location", useLocation, "wide primary")) +
+          (loc && !loc.auto
+            ? btn(
+                "Refresh forecast",
+                () => {
+                  modal.close();
+                  return refresh(true);
+                },
+                "wide",
+              )
+            : "") +
+          btn("Choose city", () => locationSheet(), "wide") +
+          '<p>City labels use the nearest town in <a href="https://www.geonames.org/">GeoNames</a>. Rounded coordinates go to <a href="https://open-meteo.com/">Open-Meteo</a>.</p>'),
+  );
+}
+let change = null,
+  historyStack = [],
+  showAnother = false,
+  inFlight = false;
+function clearSession() {
+  change = null;
+  historyStack = [];
+  seen = [];
+  regen = 0;
+  showAnother = false;
+}
 function today() {
-  let w = getWeather(),
+  const w = getWeather(),
     c = context(),
-    looks = rank(s, c, w, locks, skip, seen, date);
-
-  shown = looks[0] || null;
+    d = new Date(date + "T12:00");
   let head =
-    '<div class="row"><h1>' +
+    '<div class="row dayline"><h1>' +
     (date === day()
       ? "Today"
-      : new Date(date + "T12:00").toLocaleDateString(undefined, {
-          weekday: "long",
-        })) +
+      : d.toLocaleDateString(undefined, { weekday: "long" })) +
     "</h1>" +
     btn(
-      icon("calendar") +
-        new Date(date + "T12:00").toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-        }),
+      d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
+        " · " +
+        esc(c.activity) +
+        icon("Settings"),
       () => adjust(),
       "plain",
+      "Adjust day",
     ) +
     "</div>" +
     sky(w);
+  shown = null;
   if (!s.items.length)
     return (
       head +
-      '<section class="panel empty"><div class="examples" aria-label="Example garments">' +
+      '<section class="panel empty"><div class="examples">' +
       [1, 4, 7].map((tile) => pic({ tile })).join("") +
-      "</div><h2>Start with one outfit</h2><p>Add a top and bottom or a dress. Photos and details are optional.</p>" +
+      "</div><h2>Start with one outfit</h2><p>Add a top and bottom or a dress to get your first suggestion.</p>" +
       btn(icon("plus") + "Add clothes", () => edit(), "primary wide") +
-      btn("Explore a sample wardrobe", () => load(true), "wide") +
+      btn("Explore sample wardrobe", () => load(true), "plain wide") +
       "</section>"
     );
-  let worn = s.logs.find((l) => l.date === date && l.kind === "Worn");
-  let planned = s.logs.find((l) => l.date === date && l.kind === "Planned");
-  if (planned)
-    head +=
-      '<section class="panel"><span class="badge">Planned</span> ' +
-      names(planned.ids) +
-      (date === day()
+  const chosen =
+    s.logs.find((l) => l.date === date && l.kind === "Worn") ||
+    s.logs.find(
+      (l) =>
+        l.date === date &&
+        l.kind === "Planned" &&
+        l.ids.every((id) => item(id)?.status === "Ready"),
+    );
+  if (chosen && !showAnother) {
+    const worn = chosen.kind === "Worn";
+    return (
+      head +
+      '<article class="look"><div class="row"><h2>' +
+      (worn ? "Wearing today" : "Planned look") +
+      "</h2>" +
+      btn(
+        "Change",
+        () => {
+          showAnother = true;
+          seen = [key(chosen.ids)];
+          render();
+        },
+        "plain",
+      ) +
+      "</div>" +
+      flatlay(chosen.ids) +
+      '<p class="caption">' +
+      names(chosen.ids) +
+      "</p><small>" +
+      checkSummary(chosen) +
+      "</small></article>" +
+      (worn
         ? btn(
-            "Wear planned look",
-            () => log(planned.ids, "Worn", false, date, planned),
-            "wide",
+            "How did it feel?",
+            () => feedback(chosen.ids, chosen),
+            "primary wide",
           )
-        : "") +
-      "</section>";
+        : date === day()
+          ? btn(
+              "Wear this",
+              () => log(chosen.ids, "Worn", false, date, chosen),
+              "primary wide",
+            )
+          : btn("Edit plan", () => builder(chosen.ids, chosen), "primary wide"))
+    );
+  }
+  let looks = rank(s, { ...c, change }, w, locks, skip, seen, date);
+  shown = looks[0];
+  let undo = historyStack.length ? btn("↶ Undo", undoSwipe, "plain undo") : "";
+  if (!shown)
+    return (
+      head +
+      '<section class="panel empty"><h2>' +
+      (seen.length ? "You’ve seen every match" : "No matching outfit") +
+      "</h2><p>" +
+      (seen.length
+        ? "Your feedback is saved. Revisit earlier looks or add another piece."
+        : "Check your dress code, available pieces and locks.") +
+      "</p>" +
+      undo +
+      btn(
+        "Review looks",
+        () => {
+          reset();
+          render();
+        },
+        "wide on",
+      ) +
+      btn("Open wardrobe", () => go("Wardrobe"), "wide") +
+      "</section>"
+    );
+  return head + card(shown, c, w, undo);
+}
+function flatlay(ids) {
+  let display = [...ids].sort(
+    (a, b) =>
+      ["Top", "Dress", "Bottom", "Shoes", "Midlayer", "Coat"].indexOf(
+        item(a).type,
+      ) -
+      ["Top", "Dress", "Bottom", "Shoes", "Midlayer", "Coat"].indexOf(
+        item(b).type,
+      ),
+  );
+  if (display.length > 3) display = ids;
   return (
-    head +
-    '<div class="row"><b>' +
-    esc(c.activity) +
-    " · " +
-    esc(c.exposure) +
-    "</b>" +
-    btn(icon("Settings") + "Adjust day", () => adjust(), "plain") +
-    "</div>" +
-    (worn
-      ? '<div class="panel">Worn · ' +
-        names(worn.ids) +
-        "<p>" +
-        checkSummary(worn) +
-        "</p>" +
-        btn("How did it feel?", () => feedback(worn.ids, worn), "wide on") +
-        "</div>"
-      : "") +
-    '<div class="row"><h2>Your looks</h2>' +
-    btn(
-      icon("reload") + "New looks",
-      () => {
-        seen.push(...looks.map((r) => r.k));
-        regen++;
-        render();
-      },
-      "plain",
-    ) +
-    "</div>" +
-    (locks.length || skip.length || seen.length || tune
-      ? btn(
-          "Reset · " +
-            locks.length +
-            " locked, " +
-            skip.length +
-            " excluded " +
-            esc(tune),
-          () => {
-            reset();
-            render();
-          },
-          "tiny",
-        )
-      : "") +
-    (looks.length
-      ? '<div class="looks">' +
-        looks.map((r, j) => card(r, j, c, w)).join("") +
-        "</div>"
-      : '<div class="panel">' +
-        (seen.length
-          ? "No more distinct matches. Reset to review earlier looks."
-          : "No compatible set. Check availability, dress code and locks, or add a top and bottom or a dress.") +
-        btn("Open wardrobe", () => go("Wardrobe"), "wide") +
-        "</div>") +
-    '<div class="scroll">' +
-    btn("Request a look", requestLook, "on") +
-    ["Warmer", "Cooler", "Casual", "Formal", "Minimal", "Comfort"]
-      .map((t) =>
+    '<div class="flat n' +
+    ids.length +
+    '">' +
+    display
+      .map((id) =>
         btn(
-          t,
-          () => {
-            tune = t === tune ? "" : t;
-            seen = [];
-            render();
-          },
-          t === tune ? "on" : "",
+          pic(item(id)),
+          () => piece(id, ids),
+          locks.includes(id) ? "selected" : "",
+          item(id).name,
         ),
       )
       .join("") +
-    "</div><small>Tap a piece to lock, swap or exclude it. " +
-    (!demo && s.prefs.loc
-      ? '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather by Open-Meteo</a>'
-      : "") +
-    "</small>"
+    "</div>"
   );
 }
-function card(r, j, c, w) {
-  let saved = s.logs.find((l) => l.kind === "Saved" && key(l.ids) === r.k);
-  let text = r.warnings.length
-    ? r.warnings.join(" · ")
-    : w?.rain >= 45
-      ? "Water-resistant layers and footwear."
-      : r.total > r.base
-        ? "Remove a layer as it warms up."
-        : "A close match for your day.";
+function card(r, c, w, undo) {
+  const saved = s.logs.find((l) => l.kind === "Saved" && key(l.ids) === r.k);
+  const label =
+    r.notice || (change?.reason === "Style" ? "New style" : "Your outfit");
+  const warning = r.warnings
+    .filter((x) => x !== "Weather unavailable")
+    .join(" · ");
   return (
-    '<article class="panel"><div class="row"><span class="badge">' +
-    (j ? "Option 0" + (j + 1) : "✦ Top pick") +
-    "</span>" +
+    '<article class="look" id="deck" tabindex="0" aria-label="Recommended outfit. Left for too cold, right for too hot, down for not my style.">' +
+    '<div class="row"><h2>' +
+    esc(label) +
+    '</h2><div class="line">' +
+    undo +
     btn(
       icon("heart"),
       () =>
@@ -841,39 +880,206 @@ function card(r, j, c, w) {
               "Removed from favorites",
             )
           : log(r.ids, "Saved"),
-      saved ? "on" : "plain",
+      saved ? "plain loved" : "plain",
       saved ? "Unsave" : "Favorite",
     ) +
-    '</div><div class="collage">' +
-    r.ids
-      .map((id) =>
-        btn(
-          pic(item(id)),
-          () => piece(id, r.ids),
-          locks.includes(id) ? "selected" : "",
-          item(id).name,
-        ),
-      )
-      .join("") +
-    '</div><b class="names">' +
+    btn("•••", () => options(r, c, w), "plain more", "Outfit options") +
+    "</div></div>" +
+    flatlay(r.ids) +
+    '<div class="caption">' +
     names(r.ids) +
-    '</b><p class="' +
-    (r.warnings.length ? "warn" : "") +
-    '">' +
-    text +
-    '</p><div class="spacer"></div><div class="line">' +
-    btn("Like", () => record(r.ids, "Like"), "plain") +
-    btn("Dislike", () => feedback(r.ids), "plain") +
-    btn("Edit", () => builder(r.ids), "plain") +
-    btn("Why?", () => explain(r, c, w), "plain") +
+    "</div>" +
+    (warning ? '<small class="warn">' + esc(warning) + "</small>" : "") +
+    '<span id="motion" aria-hidden="true"></span></article>' +
+    '<div class="gestures">' +
+    btn("← Too cold", () => swipe("Cold"), "plain") +
+    btn("↓ Not my style", () => swipe("Style"), "plain") +
+    btn("Too hot →", () => swipe("Hot"), "plain") +
     "</div>" +
     btn(
       icon("check") + (date === day() ? "Wear this" : "Plan look"),
-      () => log(r.ids, date === day() ? "Worn" : "Planned", true),
-      "primary wide",
-    ) +
-    "</article>"
+      async () => {
+        const kind = date === day() ? "Worn" : "Planned";
+        let existing = s.logs.find(
+          (l) => l.date === date && l.kind === "Planned",
+        );
+        await log(r.ids, kind, true, date, existing);
+        clearSession();
+        render();
+      },
+      "primary wide wear",
+    )
   );
+}
+function options(r, c, w) {
+  sheet(
+    "Outfit options",
+    btn("Why this outfit?", () => explain(r, c, w), "wide on") +
+      btn(
+        "Show another",
+        () => {
+          seen.push(r.k);
+          regen++;
+          change = null;
+          go("Today");
+        },
+        "wide",
+      ) +
+      btn("Request a look", requestLook, "wide") +
+      btn("Edit outfit", () => builder(r.ids), "wide") +
+      btn("Give detailed feedback", () => feedback(r.ids), "wide") +
+      btn("Like this look", () => record(r.ids, "Like"), "wide") +
+      (locks.length || skip.length || seen.length || tune
+        ? btn(
+            "Clear adjustments",
+            () => {
+              reset();
+              go("Today");
+            },
+            "wide",
+          )
+        : "") +
+      "<p>Tap a piece to swap or lock it. Swipe left for a warmer look, right for a cooler one, or down for a different style.</p>",
+  );
+}
+async function undoSwipe() {
+  if (inFlight || !historyStack.length) return;
+  const previous = historyStack.at(-1);
+  await save(
+    (x) => {
+      x.feedback = x.feedback.filter((e) => e.id !== previous.id);
+    },
+    "",
+    false,
+  );
+  historyStack.pop();
+  seen = previous.seen;
+  tune = previous.tune;
+  change = previous.change;
+  regen = previous.regen;
+  render();
+}
+async function swipe(reason) {
+  if (!shown || inFlight || !$("#deck")) return;
+  inFlight = true;
+  let r = shown,
+    id = uid(),
+    deck = $("#deck"),
+    old = { id, seen: [...seen], change, tune, regen };
+  let coreIds = r.ids.filter((id) =>
+    ["Top", "Bottom", "Dress", "Midlayer", "Coat"].includes(item(id).type),
+  );
+  try {
+    let animation = deck.animate?.(
+      [
+        { transform: deck.style.transform || "none" },
+        {
+          transform:
+            reason === "Style"
+              ? "translateY(65px)"
+              : "translateX(" + (reason === "Cold" ? "-" : "") + "90px)",
+          opacity: 0,
+        },
+      ],
+      {
+        duration: matchMedia("(prefers-reduced-motion:reduce)").matches
+          ? 0
+          : 145,
+        fill: "forwards",
+      },
+    );
+    await animation?.finished.catch(() => {});
+    if (!deck.isConnected) return;
+    await record(r.ids, reason, null, {
+      id,
+      swipe: true,
+      coreIds,
+      features: describe(coreIds.map(item)),
+    });
+    historyStack.push(old);
+    seen.push(r.k);
+    regen++;
+    change = { reason, ids: r.ids };
+    if (reason === "Cold" || reason === "Hot")
+      tune = reason === "Cold" ? "Warmer" : "Cooler";
+    if (tab === "Today") render();
+  } catch (err) {
+    deck.getAnimations().forEach((a) => a.cancel());
+    deck.style.transform = "";
+    toast(err.message);
+  } finally {
+    inFlight = false;
+  }
+}
+function bindDeck(deck) {
+  let start = null,
+    moved = false;
+  const hint = deck.querySelector("#motion");
+  function resetDrag() {
+    start = null;
+    deck.style.transform = "";
+    deck.classList.remove("dragging");
+    hint.textContent = "";
+  }
+  deck.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0 || inFlight) return;
+    moved = false;
+    start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  };
+  deck.onpointermove = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    let x = e.clientX - start.x,
+      y = e.clientY - start.y;
+    if (!moved && Math.hypot(x, y) < 9) return;
+    moved = true;
+    deck.setPointerCapture(e.pointerId);
+    deck.classList.add("dragging");
+    let action = direction(x, y, 15);
+    hint.textContent =
+      { Cold: "Too cold", Hot: "Too hot", Style: "Not my style" }[action] || "";
+    deck.style.transform =
+      "translate(" +
+      x * 0.32 +
+      "px," +
+      Math.max(-12, y * 0.32) +
+      "px) rotate(" +
+      x * 0.022 +
+      "deg)";
+  };
+  deck.onpointercancel = resetDrag;
+  deck.onpointerup = (e) => {
+    if (!start || start.id !== e.pointerId) return;
+    let reason = direction(
+      e.clientX - start.x,
+      e.clientY - start.y,
+      Math.min(60, deck.clientWidth * 0.16),
+    );
+    if (reason) {
+      moved = true;
+      start = null;
+      swipe(reason);
+    } else resetDrag();
+  };
+  deck.addEventListener(
+    "click",
+    (e) => {
+      if (moved && e.detail) {
+        e.preventDefault();
+        e.stopPropagation();
+        moved = false;
+      }
+    },
+    true,
+  );
+  deck.onkeydown = (e) => {
+    let reason = { ArrowLeft: "Cold", ArrowRight: "Hot", ArrowDown: "Style" }[
+      e.key
+    ];
+    if (reason && !e.repeat) {
+      e.preventDefault();
+      swipe(reason);
+    }
+  };
 }
 function requestLook() {
   sheet(
@@ -899,6 +1105,7 @@ function requestLook() {
           "Use an available piece name or one of the listed adjustments.",
         );
       reset();
+      showAnother = true;
       brief = o.text;
       tune = t || "";
       if (i) (/without|exclude/.test(q) ? skip : locks).push(i.id);
@@ -974,7 +1181,8 @@ function piece(id, ids) {
           locks = locks.includes(id)
             ? locks.filter((x) => x !== id)
             : [...locks, id];
-          seen = [];
+          clearSession();
+          showAnother = true;
           go("Today");
         },
         "wide primary",
@@ -984,7 +1192,8 @@ function piece(id, ids) {
         () => {
           locks = locks.filter((x) => x !== id);
           skip.push(id);
-          seen = [];
+          clearSession();
+          showAnother = true;
           go("Today");
         },
         "wide",
@@ -994,7 +1203,8 @@ function piece(id, ids) {
         () => {
           locks = ids.filter((x) => x !== id);
           skip.push(id);
-          seen = [];
+          clearSession();
+          showAnother = true;
           go("Today");
         },
         "wide",
@@ -1041,12 +1251,12 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
       input("Name", "name", i.name, "text", 'required maxlength="100"') +
       fields(
         sel("Category", "type", i.type, types),
-        input("Subtype", "sub", i.sub),
         input("Primary color", "color", i.color),
-        sel("Availability", "status", i.status, statuses),
       ) +
-      "<details><summary>Fit, style & warmth</summary>" +
+      "<details><summary>Style, warmth & availability</summary>" +
       fields(
+        input("Subtype", "sub", i.sub),
+        sel("Availability", "status", i.status, statuses),
         input("Second color", "second", i.second),
         sel("Pattern", "pattern", i.pattern, [
           "Solid",
@@ -1102,6 +1312,7 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
             "Build around this piece",
             () => {
               reset();
+              showAnother = true;
               locks = [i.id];
               go("Today");
             },
@@ -1279,24 +1490,39 @@ function gallery() {
   return (
     '<div class="row"><h1>Wardrobe</h1>' +
     btn(icon("plus") + "Add", () => edit(), "primary") +
-    '</div><input type="search" id="search" placeholder="Search your wardrobe" aria-label="Search" value="' +
+    '</div><div class="searchBar"><input type="search" id="search" placeholder="Search your wardrobe" aria-label="Search" value="' +
     esc(search) +
     '">' +
-    '<div class="scroll">' +
-    ["All", ...types]
-      .map((t) =>
-        btn(
-          t,
+    btn(
+      icon("Settings"),
+      () =>
+        sheet(
+          "Filters",
+          sel("Category", "type", filter, ["All", ...types]) +
+            sel("Availability", "status", status, ["All", ...statuses]),
+          (o) => {
+            filter = o.type;
+            status = o.status;
+            go("Wardrobe");
+          },
+          "Apply",
+        ),
+      "on",
+      "Filter wardrobe",
+    ) +
+    '</div><div class="row">' +
+    (filter === "All" && status === "All"
+      ? "<small>" +
+        s.items.filter((i) => i.status !== "Archived").length +
+        " pieces</small>"
+      : btn(
+          esc([filter, status].filter((a) => a !== "All").join(" · ")) + " ×",
           () => {
-            filter = t;
+            filter = status = "All";
             render();
           },
-          filter === t ? "on" : "",
-        ),
-      )
-      .join("") +
-    '</div><div class="row">' +
-    sel("Availability", "availability", status, ["All", ...statuses]) +
+          "tiny on",
+        )) +
     btn(
       selecting ? "Cancel" : "Select",
       () => {
@@ -1327,8 +1553,7 @@ function tiles() {
             esc(i.name) +
             "<br><small>" +
             esc(i.type) +
-            " · " +
-            esc(i.status) +
+            (i.status === "Ready" ? "" : " · " + esc(i.status)) +
             "</small>",
           () => {
             if (!selecting) return edit(i);
@@ -1517,6 +1742,7 @@ function record(ids, reason, l, o = {}) {
         e.residual = actual - target;
     }
   } else delete e.zone;
+  if (e.swipe) return save((x) => x.feedback.push(e), "", false);
   return save((x) => {
     x.feedback = x.feedback.filter((a) => {
       let same = l
@@ -1622,7 +1848,7 @@ function personalSummary(m, c, w) {
     signals +
     " wear ratings · " +
     s.feedback.filter((e) => !e.worn).length +
-    " first impressions</p><small>Confirmed wears give small style signals. Check in after wearing a look to refine warmth and fit.</small></section>"
+    " first impressions</p></section>"
   );
 }
 function outfits() {
@@ -1644,7 +1870,7 @@ function outfits() {
       )
       .join("") +
     "</div>" +
-    btn("Plan a trip", () => locationSheet(true), "wide") +
+    btn("Plan a trip", () => locationSheet(true), "plain") +
     (logs
       .map(
         (l) =>
@@ -1779,7 +2005,7 @@ function insights() {
         : "—",
     ],
   ];
-  let model = learn(events, s.logs),
+  let model = s.model.weights,
     readable = (k) =>
       k
         .split(/(\s|\|)/)
@@ -1799,7 +2025,9 @@ function insights() {
       counts[k] = (counts[k] || 0) + 1;
     }
   return (
-    '<h1>Insights</h1><div class="grid">' +
+    "<h1>Insights</h1>" +
+    personalSummary(model, context(day()), getWeather(day())) +
+    '<div class="grid">' +
     stats
       .map(
         ([k, v]) =>
@@ -1811,7 +2039,6 @@ function insights() {
       )
       .join("") +
     "</div>" +
-    personalSummary(model, context(day()), getWeather(day())) +
     '<section class="panel"><h2>Comfort over time</h2><p>' +
     (comfort.length >= 10
       ? "First five " +
@@ -1838,6 +2065,7 @@ function insights() {
           )
         )
           return save((x) => {
+            reset();
             x.feedback = [];
             x.logs.forEach((l) => delete l.features);
           });
@@ -1868,9 +2096,10 @@ function insights() {
           btn(
             "Undo",
             () =>
-              save(
-                (x) => (x.feedback = x.feedback.filter((a) => a.id !== e.id)),
-              ),
+              save((x) => {
+                clearSession();
+                x.feedback = x.feedback.filter((a) => a.id !== e.id);
+              }),
             "tiny",
           ) +
           "</p>",
@@ -1975,22 +2204,31 @@ function settings() {
       .map((d) => btn(d + " routine", () => adjust(d), "wide"))
       .join("") +
     btn("Review learning", () => go("Insights"), "wide") +
-    '</div><div class="panel"><h3>Privacy & backups</h3><p>Photos, history and preferences live in this browser. Clearing site data, storage pressure or changing devices can remove them. Install before adding pieces. Backups include photos and location in plain text. Store them privately.</p><small id="quota"></small>' +
+    '</div><details><summary>Privacy & backups</summary><p>Photos, history and preferences live in this browser. Clearing site data, storage pressure or changing devices can remove them. Install before adding pieces. Backups include photos and location in plain text. Store them privately.</p><small id="quota"></small>' +
     btn("Export full backup", backup, "wide primary") +
-    '<label>Restore backup<input type="file" id="restore" accept=".json"></label></div>' +
+    '<label>Restore backup<input type="file" id="restore" accept=".json"></label></details>' +
     btn(
       demo ? "Exit demo" : "Explore sample wardrobe",
       () => load(!demo),
       "wide",
     ) +
-    '<p>Demo data stays separate. Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. Device coordinates are rounded to two decimals. City searches and forecast coordinates go to this service. Tap the location above to change or clear it.</p></div>'
+    '<p>Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. City estimates by <a href="https://www.geonames.org/">GeoNames</a>. Only rounded coordinates and city searches go to Open-Meteo.</p></div>'
   );
 }
 function render() {
   actions = [];
   $("header").innerHTML =
     '<div class="line"><img alt="" src="small.png"><strong>Loominary</strong></div>' +
-    (demo ? btn("Demo · Exit", () => load(false), "on") : "");
+    '<div class="line">' +
+    (demo ? btn("Exit demo", () => load(false), "on tiny") : "") +
+    btn(
+      icon("Gear"),
+      () => go("Settings"),
+      tab === "Settings" ? "on" : "plain",
+      "Settings",
+    ) +
+    "</div>";
+  main.className = tab.toLowerCase();
   let pages = {
     Today: today,
     Wardrobe: gallery,
@@ -1999,6 +2237,7 @@ function render() {
     Settings: settings,
   };
   $("nav").innerHTML = Object.keys(pages)
+    .filter((t) => t !== "Settings")
     .map((t) => btn(icon(t) + t, () => go(t), tab === t ? "on" : ""))
     .join("");
   main.innerHTML =
@@ -2009,10 +2248,11 @@ function render() {
     tab === "Wardrobe"
       ? btn("Keep your pieces safe · Export backup", backup, "wide")
       : "");
+  if ($("#deck")) bindDeck($("#deck"));
   if (
     tab === "Today" &&
     date === day() &&
-    $(".looks") &&
+    $("#deck") &&
     !busy &&
     !s.views.some((v) => v.date === day()) &&
     !loading
@@ -2034,10 +2274,6 @@ function render() {
     tiles();
     $("#search").oninput = (e) => {
       search = e.target.value;
-      tiles();
-    };
-    $("[name=availability]").onchange = (e) => {
-      status = e.target.value;
       tiles();
     };
   }

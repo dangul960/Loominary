@@ -1,6 +1,6 @@
 # Loominary
 
-Open [Loominary](https://dangul960.github.io/Loominary/) in Safari and choose Share → Add to Home Screen. Launch from the icon before adding clothes. Install and load once online. Tap Use my location and allow browser access, or pick a city. Set preferences and routines in Settings. Add a dress or a top and bottom to begin. The example wardrobe is isolated.
+Open [Loominary](https://dangul960.github.io/Loominary/) in Safari and choose Share → Add to Home Screen. Launch from the icon before adding clothes. Install and load once online. Allow location when prompted, or tap the weather card to choose a city. Set preferences and routines in Settings. Add a dress or a top and bottom to begin. The example wardrobe is isolated.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ IndexedDB stores schema 2 snapshots with revision checks and atomic replacement.
 
 engine.mjs filters unavailable and restricted pieces, then searches combinations with a bounded beam. Warmth targets use apparent temperature, activity, exposure, removable layers and indoor conditions. Rain and wind resistance are scored separately. Colors and fits are heuristics. Learning replays decaying bounded signals with stronger weight for wear reports. Undo or reset from Insights. Days accepted counts dates with a directly confirmed suggestion divided by dates with displayed looks. Comfort considers explicit thermal check-ins only. Gaps require three days of repeated top-pick warnings.
 
-Run `node --test test.mjs`. Twelve tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
+Run `node --test test.mjs`. Seventeen tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
 
 ## Limits
 
@@ -28,3 +28,12 @@ Automatic weather uses browser permission and rounds coordinates to two decimal 
 Wears snapshot the day's conditions and style attributes. Confirmed choices are weak style evidence. Check-ins can keep an indoor rating, an outdoor rating and a style response per wear. Piece-specific thermal reports adjust only that item's estimated insulation. Other thermal feedback adjusts the user's general, environment, activity and temperature-band preferences. Thermal and style histories decay separately. Reset learning preserves wear counts.
 
 Chromium tests used a synthetic garment photograph, two simulated GPS positions, a recorded forecast response and offline reload. Test with real photos before relying on automatic edges and colors.
+
+
+## Single-outfit release
+
+Today presents one look. Swipe left for too cold, right for too hot and down for a style mismatch. The captions and keyboard arrows are alternatives. A thermal swipe shifts the target and reranks available looks by insulation. A style swipe favors a different core combination. The session excludes already viewed combinations. Undo removes the most recent signal and restores the previous selection. The menu keeps detail and manual controls accessible.
+
+Each rating commits a versioned profile in one IndexedDB transaction. The stored model contains numerical weights and observation counts. Replaying the rating history on write, import and startup keeps undo and reset deterministic. Style swipes update the exact combination, individual pieces and shared attributes. A wear check-in carries more weight than an impression. Insights exposes learned values. No remote training service is used.
+
+Location is requested automatically unless a fixed city was chosen or location was cleared. Rounded coordinates supply the forecast. The city label is a local estimate using the nearest populated place in a reduced GeoNames cities5000 dataset. Small towns and municipal borders may differ. See THIRD-PARTY.txt. Mobile Chromium tests covered all three touch directions, next-look changes, undo, persisted weights, weather permission fallback and offline reopening. Viewport widths ranged from 320 to 1366 pixels.

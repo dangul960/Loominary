@@ -1,10 +1,11 @@
-const v = "loominary-2",
+const v = "loominary-3",
   files = [
     "./",
     "index.html",
     "style.css",
     "app.mjs",
     "engine.mjs",
+    "cities.json",
     "cutout.mjs",
     "segment.mjs",
     "ort.wasm.bundle.min.mjs",

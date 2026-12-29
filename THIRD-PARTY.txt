@@ -248,3 +248,7 @@ SOFTWARE.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+City names and centroids from GeoNames cities5000, https://download.geonames.org/export/dump/
+© GeoNames, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Reduced to names, rounded coordinates and populations for nearest-city estimates.

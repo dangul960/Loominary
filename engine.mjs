@@ -175,6 +175,13 @@ export function learn(events, logs = []) {
         );
       continue;
     }
+    if (e.swipe && e.reason === "Style") {
+      add("pair " + key(e.ids), -3);
+      // A whole look is stronger evidence than any individual attribute.
+      for (let id of e.coreIds || []) add("item " + id, -0.52, 1.5);
+      features(e, -0.24);
+      continue;
+    }
     if (e.item) {
       add("item " + e.item, e.reason === "Like" ? 1 : -1, 2);
       if (traits.includes(e.reason)) features(e, -0.5 * w, e.reason);
@@ -229,11 +236,43 @@ export function weather(h, date, c) {
     ),
   };
 }
+export function fitModel(profile) {
+  return {
+    weights: learn(profile.feedback, profile.logs),
+    ratings: profile.feedback.length,
+    wears: profile.logs.filter((l) => l.kind === "Worn").length,
+  };
+}
+export function nearestCity(rows, lat, lon) {
+  let city = null,
+    best = Infinity,
+    scale = Math.cos((lat * Math.PI) / 180);
+  for (let [a, b, name, pop] of rows) {
+    let dx = Math.abs(b / 1000 - lon);
+    let distance =
+      111 * Math.hypot(a / 1000 - lat, Math.min(dx, 360 - dx) * scale);
+    if (distance > 40) continue;
+    let score = distance / (1 + Math.log10(1 + pop / 5000) * 0.24);
+    if (score < best) {
+      city = name;
+      best = score;
+    }
+  }
+  return city;
+}
+export function direction(x, y, threshold = 52) {
+  if (y > threshold && y > Math.abs(x) * 1.1) return "Style";
+  if (Math.abs(x) > threshold && Math.abs(x) > Math.abs(y) * 1.1)
+    return x < 0 ? "Cold" : "Hot";
+  return null;
+}
 export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
-  let m = learn(
-      s.feedback,
-      s.logs.filter((l) => l.date <= date),
-    ),
+  let m =
+      s.model?.weights ||
+      learn(
+        s.feedback,
+        s.logs.filter((l) => l.date <= date),
+      ),
     p = s.prefs,
     get = (k) => m[k] || 0,
     wear = s.logs.filter((l) => l.kind === "Worn" && l.date <= date),
@@ -473,6 +512,48 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     .filter((r) => locks.every((id) => r.ids.includes(id)))
     .sort((a, b) => b.v - a.v);
   if (!list.length) return [];
+  const change = c.change;
+  if (change) {
+    const prior = change.ids
+      .map((id) => active.find((i) => i.id === id))
+      .filter(Boolean);
+    const priorHeat = prior.reduce((sum, i) => sum + heat(i), 0);
+    const previous = evaluate(prior);
+    const gaps = (r) =>
+      r.warnings.filter((x) => /rain|wet|footwear/.test(x)).length;
+    const allowed = list.filter(
+      (r) => !seen.includes(r.k) && (!wet || gaps(r) <= gaps(previous)),
+    );
+    if (change.reason === "Style") {
+      const freshCore = allowed.filter(
+        (r) => r.core !== previous.core && r.v >= list[0].v - 7,
+      );
+      list = freshCore.length ? freshCore : allowed;
+      for (let r of list)
+        r.v -= r.ids.filter((id) => change.ids.includes(id)).length * 1.3;
+    } else {
+      const sign = change.reason === "Cold" ? 1 : -1;
+      const better = allowed.filter(
+        (r) => sign * (r.total - priorHeat) > 0.09 && r.v >= list[0].v - 10,
+      );
+      const similar = allowed.filter(
+        (r) => sign * (r.total - priorHeat) >= -0.001,
+      );
+      list = better.length ? better : similar.length ? similar : allowed;
+      for (let r of list) {
+        let delta = sign * (r.total - priorHeat);
+        r.notice =
+          delta > 0.09
+            ? sign === 1
+              ? "Warmer"
+              : "Cooler"
+            : "No " + (sign === 1 ? "warmer" : "cooler") + " match";
+        r.v -= Math.abs(delta - 0.95) * 1.7;
+      }
+    }
+    list.sort((a, b) => b.v - a.v);
+    if (!list.length) return [];
+  }
   let floor = list[0].v - 7;
   list = list.filter((r) => r.v >= floor && !seen.includes(r.k));
   if (list.length) {
