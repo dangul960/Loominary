@@ -305,3 +305,18 @@ test("no repeats in a one-outfit wardrobe", () => {
     0,
   );
 });
+test("saved looks with accessories outrank close alternatives but honor exclusions and weather", () => {
+  const belt = g("belt", "Belt", 0);
+  const ids = [...best(28).ids, "belt"];
+  const profile = {
+    ...s,
+    items: [...s.items, belt],
+    logs: [{ kind: "Saved", ids }],
+  };
+  assert.equal(best(28, profile).k, key(ids));
+  assert(!best(-4, profile).ids.includes("belt"));
+  assert(!rank(profile, c, wx(28), [], ["belt"])[0].ids.includes("belt"));
+  assert(
+    !rank(profile, c, wx(28), [], [], [key(ids)]).some((r) => r.k === key(ids)),
+  );
+});

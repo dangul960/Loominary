@@ -1022,7 +1022,7 @@ function card(r, c, w, undo) {
               "Removed from favorites",
             )
           : log(r.ids, "Saved"),
-      saved ? "plain loved" : "plain",
+      saved ? "plain loved stamp" : "plain",
       saved ? "Unsave" : "Favorite",
     ) +
     btn(icon("more"), () => options(r, c, w), "plain more", "Outfit options") +
@@ -1164,6 +1164,12 @@ function bindDeck(deck) {
   let start = null,
     moved = false;
 
+  function delta(e) {
+    const x = e.clientX - start.x,
+      y = e.clientY - start.y;
+    const turn = document.documentElement.dataset.turn;
+    return turn === "left" ? [-y, x] : turn === "right" ? [y, -x] : [x, y];
+  }
   function resetDrag() {
     start = null;
     deck.style.transform = "";
@@ -1177,8 +1183,7 @@ function bindDeck(deck) {
   };
   deck.onpointermove = (e) => {
     if (!start || e.pointerId !== start.id) return;
-    let x = e.clientX - start.x,
-      y = e.clientY - start.y;
+    let [x, y] = delta(e);
     if (!moved && Math.hypot(x, y) < 9) return;
     moved = true;
     deck.setPointerCapture(e.pointerId);
@@ -1197,11 +1202,7 @@ function bindDeck(deck) {
   deck.onpointercancel = resetDrag;
   deck.onpointerup = (e) => {
     if (!start || start.id !== e.pointerId) return;
-    let reason = direction(
-      e.clientX - start.x,
-      e.clientY - start.y,
-      Math.min(60, deck.clientWidth * 0.16),
-    );
+    let reason = direction(...delta(e), Math.min(60, deck.clientWidth * 0.16));
     if (reason) {
       moved = true;
       start = null;
@@ -2518,8 +2519,29 @@ window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && ["+", "=", "-", "0"].includes(e.key))
     e.preventDefault();
 });
-if (matchMedia("(display-mode: standalone)").matches)
-  screen.orientation?.lock?.("portrait").catch(() => {});
+// Native lock where supported. Counter-rotate on phones that decline it.
+function syncPhone() {
+  const angle = window.orientation ?? screen.orientation?.angle ?? 0;
+  const turn =
+    matchMedia(
+      "(pointer: coarse) and (orientation: landscape) and (max-height: 520px)",
+    ).matches && Math.abs(angle) % 180 === 90;
+  const root = document.documentElement;
+  if (turn)
+    root.dataset.turn = angle === 90 || angle === -270 ? "left" : "right";
+  else delete root.dataset.turn;
+}
+function lockPhone() {
+  syncPhone();
+  if (matchMedia("(pointer: coarse)").matches)
+    screen.orientation?.lock?.("portrait-primary")?.catch(syncPhone);
+}
+window.addEventListener("resize", syncPhone);
+window.addEventListener("orientationchange", syncPhone);
+screen.orientation?.addEventListener("change", syncPhone);
+window.addEventListener("pageshow", lockPhone);
+document.addEventListener("fullscreenchange", lockPhone);
+lockPhone();
 async function start() {
   if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
     navigator.serviceWorker.addEventListener("controllerchange", () =>

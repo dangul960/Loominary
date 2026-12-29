@@ -1891,3 +1891,78 @@ html[data-theme="dark"] .hourly {
   border: 3px solid var(--surface);
   border-radius: 50%;
 }
+#deck button.stamp {
+  order: 1;
+  background: #ffe5ed;
+  border: 2px solid #fff;
+  color: #af355d;
+  box-shadow: 0 2px 8px #60152c20;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  transform: rotate(9deg);
+  animation: stampIn 0.32s ease-out;
+}
+#deck button.stamp svg {
+  fill: currentColor;
+  color: inherit;
+  width: 22px;
+  height: 22px;
+}
+html[data-theme="dark"] #deck button.stamp {
+  background: #56293d;
+  color: #ffabc4;
+  border-color: #844660;
+}
+@keyframes stampIn {
+  from {
+    transform: scale(0.5) rotate(-15deg);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.1) rotate(12deg);
+  }
+}
+html[data-turn] {
+  --angle: -90deg;
+  --app-width: 100dvh;
+  background: var(--canvas);
+}
+html[data-turn="right"] {
+  --angle: 90deg;
+}
+html[data-turn] #frame,
+html[data-turn] dialog[open] {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  margin: 0;
+  transform: translate(-50%, -50%) rotate(var(--angle));
+  width: 100dvh;
+  max-width: 100dvh;
+  max-height: 100dvw;
+}
+html[data-turn] #frame {
+  height: 100dvw;
+  padding-top: 0;
+}
+html[data-turn] #frame > header {
+  position: static;
+  height: auto;
+  padding: 12px 16px 4px;
+}
+html[data-turn] #frame > nav {
+  padding: 4px 8px 18px;
+}
+html[data-turn] #frame .flat {
+  height: clamp(130px, 100dvw - 550px, 350px);
+}
+html[data-turn] dialog[open] {
+  width: calc(100dvh - 24px);
+  max-height: calc(100dvw - 48px);
+  border-radius: 24px;
+  animation: none;
+}
+html[data-turn] #gallery,
+html[data-turn] #gallery * {
+  touch-action: auto;
+}

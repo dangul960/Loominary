@@ -192,10 +192,13 @@ export async function isolate(file) {
         let rect = canvas.getBoundingClientRect(),
           x = ((e.clientX - rect.left) * w) / rect.width,
           y = ((e.clientY - rect.top) * h) / rect.height;
+        const turn = document.documentElement.dataset.turn;
+        if (turn === "left") [x, y] = [w * (1 - y / h), (h * x) / w];
+        if (turn === "right") [x, y] = [(w * y) / h, h * (1 - x / w)];
         mask.save();
         mask.globalCompositeOperation =
           mode.value === "Erase" ? "destination-out" : "source-over";
-        mask.lineWidth = (+size.value * w) / rect.width;
+        mask.lineWidth = (+size.value * w) / (turn ? rect.height : rect.width);
         mask.lineCap = "round";
         mask.beginPath();
         mask.moveTo(prev.x ?? x + 0.01, prev.y ?? y);

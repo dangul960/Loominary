@@ -438,8 +438,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       (Math.max(...forms) - Math.min(...forms)) * 0.65;
     v +=
       get("pair " + k) +
-      get(c.activity + k) +
-      (fav.has(k) ? 0.8 : 0) -
+      get(c.activity + k) -
       3 * (recent.get(k) || 0) +
       layers * (get("layers") * 0.4 - (c.tune === "Minimal" ? 2 : 0.55));
     // Avoid preference bonuses outweighing a major comfort miss.
@@ -515,6 +514,45 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     next.sort((a, b) => b.v - a.v);
     beam = next.slice(0, 160).map((r) => r.a);
   }
+  // Score complete favorites even when optional accessories or beam pruning
+  // would otherwise prevent the exact combination from being generated.
+  const available = new Map(active.map((i) => [i.id, i]));
+  const generated = new Set(beam.map((a) => key(a.map((i) => i.id))));
+  for (const record of s.logs) {
+    if (record.kind !== "Saved" || generated.has(key(record.ids))) continue;
+    const pieces = record.ids.map((id) => available.get(id));
+    if (pieces.some((i) => !i)) continue;
+    const slotsUsed = new Set(pieces.map((i) => i.type));
+    if (slotsUsed.size !== pieces.length) continue;
+    const has = (t) => slotsUsed.has(t);
+    if (
+      has("Dress") ? has("Top") || has("Bottom") : !has("Top") || !has("Bottom")
+    )
+      continue;
+    if (!has("Shoes") && group("Shoes").length) continue;
+    if (
+      (has("Coat") || has("Midlayer")) &&
+      pieces.some(
+        (i) =>
+          ["Top", "Dress", "Midlayer", "Coat"].includes(i.type) &&
+          i.layer === "Solo",
+      )
+    )
+      continue;
+    if (
+      pieces.some(
+        (i) => ["Midlayer", "Coat"].includes(i.type) && i.fit === "Slim",
+      ) &&
+      pieces.some(
+        (i) =>
+          ["Top", "Dress", "Midlayer"].includes(i.type) &&
+          i.fit === "Oversized",
+      )
+    )
+      continue;
+    generated.add(key(record.ids));
+    beam.push(pieces);
+  }
   let list = beam
     .map(evaluate)
     .filter((r) => locks.every((id) => r.ids.includes(id)))
@@ -573,6 +611,15 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
           r.warnings.filter((x) => /rain|wet|footwear/.test(x)).length <=
             first.warnings.filter((x) => /rain|wet|footwear/.test(x)).length),
     );
+  }
+  // Prioritize favorites only within the weather and swipe-compatible shortlist.
+  if (list.length && fav.size) {
+    const best = list[0];
+    for (const r of list) {
+      if (fav.has(r.k) && r.warnings.every((w) => best.warnings.includes(w)))
+        r.v += 3;
+    }
+    list.sort((a, b) => b.v - a.v);
   }
   let out = [];
   while (list.length && out.length < 3) {
