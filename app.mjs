@@ -1,5 +1,5 @@
 import { sampleProfile } from "./demo.mjs";
-import { isolate } from "./cutout.mjs";
+import { isolate, photoDefaults } from "./cutout.mjs";
 import {
   types,
   key,
@@ -1718,52 +1718,54 @@ function edit(i = { type: "" }, queue = []) {
     submit = form.querySelector("button:not([type])"),
     cancel = form.querySelector("#cancelCut");
   const category = el.namedItem("type"),
-    styleInput = el.namedItem("style"),
-    fabric = el.namedItem("material"),
     attributes = $("#attributes");
-  const touched = new Set();
-  const initial = {
-    type: category.value,
-    style: styleInput.value,
-    material: fabric.value,
-    weatherMode: el.weatherMode.value,
-    season: el.season.value,
-  };
-  form.addEventListener("input", (event) => touched.add(event.target.name));
-  category.addEventListener("change", () => touched.add("type"));
-  function applyHints(guess) {
-    if (i.id) return;
-    const set = (key, value) => {
-      if (touched.has(key)) return;
-      if (key === "weatherMode" && !value) {
+  const fieldsToFill = [
+    "name",
+    "color",
+    "type",
+    "style",
+    "material",
+    "formOverride",
+    "weatherMode",
+    "season",
+  ];
+  const initial = Object.fromEntries(
+    fieldsToFill.map((k) => [k, el.namedItem(k).value]),
+  );
+  // Existing values and direct user edits take priority over every photo pass.
+  const touched = new Set(
+    i.id
+      ? fieldsToFill.filter((k) =>
+          k === "season" ? i.weatherMode : initial[k],
+        )
+      : [],
+  );
+  for (const event of ["input", "change"])
+    form.addEventListener(event, (e) => touched.add(e.target.name), true);
+  let suggestion = null;
+  function applyHints() {
+    const values = suggestion
+      ? photoDefaults(
+          suggestion.guess,
+          touched.has("color") ? el.color.value : suggestion.color,
+          touched.has("type") ? category.value : suggestion.guess.type,
+        )
+      : initial;
+    for (const key of fieldsToFill) {
+      if (touched.has(key)) continue;
+      if (key === "weatherMode" && !values[key]) {
         form
           .querySelectorAll('[name="weatherMode"]')
-          .forEach((x) => (x.checked = false));
-        return;
-      }
-      el.namedItem(key).value = value;
-    };
-    if (!touched.has("type")) set("type", guess?.type || initial.type);
-    if (category.value !== guess?.type) guess = null;
-    set("style", guess?.style || initial.style);
-    set("material", guess?.material || initial.material);
-    if (!touched.has("weatherMode") && !touched.has("season")) {
-      set("season", guess?.season ?? initial.season);
-      set(
-        "weatherMode",
-        guess
-          ? guess.season == null
-            ? "any"
-            : "specific"
-          : initial.weatherMode,
-      );
+          .forEach((r) => (r.checked = false));
+      } else el.namedItem(key).value = values[key];
     }
+    attributes.hidden =
+      !i.id &&
+      !suggestion &&
+      !el.namedItem("material").value &&
+      !el.namedItem("style").value;
     showScale();
-    attributes.hidden = !guess && !styleInput.value && !fabric.value;
   }
-  let suggestion = null;
-  let colorHint = "",
-    autoName = "";
   function state(text, loading = false, error = false) {
     processing = loading;
     failed = error;
@@ -1776,21 +1778,16 @@ function edit(i = { type: "" }, queue = []) {
     files = [];
     src = i.photo;
     suggestion = null;
-    applyHints(null);
+    applyHints();
     preview.innerHTML = pic(i);
     refine.hidden = cancel.hidden = true;
     el.photos.value = el.camera.value = "";
-    if (el.color.value === colorHint) el.color.value = i.color || "";
-    if (el.namedItem("name").value === autoName)
-      el.namedItem("name").value = i.name || "";
     state("");
   };
   async function start(batch) {
     if (!batch.length) return;
     files = batch;
     const id = ++version;
-    let name = el.namedItem("name");
-    if (!name.value || name.value === autoName) name.value = autoName = "";
     refine.hidden = true;
     refine.open = false;
     cancel.hidden = false;
@@ -1804,23 +1801,18 @@ function edit(i = { type: "" }, queue = []) {
         try {
           let result = cut.render();
           src = result.src;
-          suggestion = result.guess?.confidence >= 0.5 ? result.guess : null;
-          applyHints(suggestion);
-          if (!el.color.value || el.color.value === colorHint)
-            el.color.value = colorHint = result.color;
-          if (!name.value || name.value === autoName)
-            name.value = autoName = [
-              el.color.value,
-              suggestion?.type === category.value
-                ? suggestion.name
-                : category.value.toLowerCase(),
-            ]
-              .filter(Boolean)
-              .join(" ");
+          suggestion = {
+            guess: result.guess ?? { type: "Top", confidence: 0 },
+            color: result.color,
+          };
+          applyHints();
           preview.innerHTML = pic({ photo: src, cutout: true });
           state(
-            "Background removed" +
-              (suggestion && !i.id ? " · Review estimates" : "") +
+            (suggestion.guess.confidence < 0.5
+              ? "Check the estimated category and details."
+              : i.id
+                ? "Background removed"
+                : "Details filled in · Review before saving") +
               (files.length > 1
                 ? " · " + (files.length - 1) + " more after saving"
                 : ""),
@@ -1860,27 +1852,8 @@ function edit(i = { type: "" }, queue = []) {
     e.target.value = "";
     start(list);
   };
-  el.namedItem("type").onchange = (e) => {
-    applyHints(suggestion);
-    if (el.namedItem("name").value === autoName && src)
-      el.namedItem("name").value = autoName = [
-        el.color.value,
-        e.target.value.toLowerCase(),
-      ]
-        .filter(Boolean)
-        .join(" ");
-  };
-  el.color.oninput = () => {
-    const name = el.namedItem("name");
-    if (name.value === autoName && src)
-      name.value = autoName = [
-        el.color.value,
-        suggestion?.type === category.value
-          ? suggestion.name
-          : category.value.toLowerCase(),
-      ]
-        .filter(Boolean)
-        .join(" ");
+  category.onchange = el.color.oninput = () => {
+    if (suggestion) applyHints();
   };
   if (!queue.length && i.photo && !i.cutout) {
     cancel.hidden = false;

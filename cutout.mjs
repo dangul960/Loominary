@@ -108,7 +108,12 @@ export function predictGarment(weights, pixels) {
   return p.map((v, j) => (v + q[j]) / 2);
 }
 function recognize(weights, out, left, top, dw, dh) {
-  if (!weights) return null;
+  // Keep photo entry usable if the classifier file failed to load.
+  if (!weights)
+    return {
+      type: dh > dw * 1.7 ? "Bottom" : dw > dh * 1.65 ? "Shoes" : "Top",
+      confidence: 0,
+    };
   const pixels = surface(20, 20),
     k = 20 / Math.max(dw, dh),
     w = Math.max(1, Math.round(k * dw)),
@@ -136,27 +141,69 @@ function recognize(weights, out, left, top, dw, dh) {
   const p = predictGarment(weights, x);
   if (!p.every(Number.isFinite)) return null;
   const labels = [
-    ["Top", "tee", 76, "Relaxed", "Jersey"],
-    ["Bottom", "trousers", 49, "Classic", ""],
-    ["Top", "sweater", 23, "Relaxed", "Knit"],
-    ["Dress", "dress", 65, "", ""],
-    ["Coat", "coat", 12, "Classic", ""],
-    ["Shoes", "sandals", 90, "Relaxed", ""],
-    ["Top", "shirt", 58, "Classic", ""],
-    ["Shoes", "sneakers", null, "Sport", ""],
-    ["Accessory", "bag", null, "", ""],
-    ["Shoes", "boots", 24, "Classic", ""],
+    ["Top", "tee"],
+    ["Bottom", "trousers"],
+    ["Top", "sweater"],
+    ["Dress", "dress"],
+    ["Coat", "coat"],
+    ["Shoes", "sandals"],
+    ["Top", "shirt"],
+    ["Shoes", "sneakers"],
+    ["Accessory", "bag"],
+    ["Shoes", "boots"],
   ];
   const types = {};
   labels.forEach(([type], j) => (types[type] = (types[type] || 0) + p[j]));
   const [type, confidence] = Object.entries(types).sort(
     (a, b) => b[1] - a[1],
   )[0];
-  const j = p.indexOf(
-    Math.max(...p.map((v, i) => (labels[i][0] === type ? v : 0))),
+  const j = labels.reduce(
+    (best, [category], idx) =>
+      category === type && (best < 0 || p[idx] > p[best]) ? idx : best,
+    -1,
   );
-  const [, name, season, style, material] = labels[j];
-  return { type, confidence, name, season, style, material, prob: p[j] };
+  return { type, confidence, name: labels[j][1] };
+}
+// Editable defaults, not measured fabric composition or weatherproofing.
+const presets = {
+  tee: [76, "Relaxed", "Cotton jersey", 1],
+  trousers: [49, "Classic", "Twill", 2],
+  sweater: [23, "Relaxed", "Knit", 1],
+  dress: [65, "Classic", "Woven fabric", 2],
+  coat: [12, "Classic", "Wool blend", 2],
+  sandals: [90, "Relaxed", "", 1],
+  shirt: [58, "Classic", "Woven cotton", 2],
+  sneakers: [null, "Sport", "Mesh", 1],
+  bag: [null, "Minimal", "", 1],
+  boots: [24, "Classic", "Leather", 2],
+  Top: [55, "Relaxed", "", 1],
+  Bottom: [null, "Classic", "", 1],
+  Dress: [65, "Classic", "", 2],
+  Midlayer: [35, "Relaxed", "Knit", 1],
+  Coat: [20, "Classic", "", 2],
+  Shoes: [null, "Minimal", "", 1],
+  Hat: [null, "Relaxed", "", 1],
+  Scarf: [20, "Classic", "Knit", 1],
+  Gloves: [15, "Minimal", "", 1],
+  Belt: [null, "Classic", "", 2],
+  Accessory: [null, "Minimal", "", 1],
+};
+export function photoDefaults(guess, color, category = guess.type) {
+  const label =
+    category === guess.type && guess.confidence >= 0.5 && guess.name
+      ? guess.name
+      : category;
+  const [season, style, material, level] = presets[label] || presets.Accessory;
+  return {
+    name: [color.trim(), label.toLowerCase()].filter(Boolean).join(" "),
+    type: category,
+    color,
+    style,
+    material,
+    formOverride: String(level),
+    weatherMode: season == null ? "any" : "specific",
+    season: season ?? 50,
+  };
 }
 let worker,
   release,

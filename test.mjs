@@ -758,3 +758,28 @@ test("demo ratings change future picks through the normal model after reloading"
   }
   assert.deepEqual(state.feedback, []);
 });
+
+import { photoDefaults } from "./cutout.mjs";
+test("uncertain photos still prefill a category without claiming a specific garment", () => {
+  const result = photoDefaults(
+    { name: "sweater", type: "Top", confidence: 0.4 },
+    "Blue",
+  );
+  assert.equal(result.name, "Blue top");
+  assert.equal(result.type, "Top");
+  assert.equal(result.weatherMode, "specific");
+  assert.equal(result.material, "");
+  assert(!("water" in result || "wind" in result));
+});
+test("a photo has editable defaults including dress code and weather", () => {
+  const guess = { type: "Top", name: "sweater", confidence: 0.9 };
+  const result = photoDefaults(guess, "Navy");
+  assert.equal(result.name, "Navy sweater");
+  assert.equal(result.formOverride, "1");
+  assert.equal(result.material, "Knit");
+  assert.equal(result.season, 23);
+  const changed = photoDefaults(guess, "Navy", "Belt");
+  assert.equal(changed.name, "Navy belt");
+  assert.equal(changed.weatherMode, "any");
+  assert.notEqual(changed.material, result.material);
+});
