@@ -214,7 +214,10 @@ function reset() {
   skip = [];
   tune = "";
 }
+let tabAnimation;
 function go(t) {
+  const tabs = ["Today", "Wardrobe", "Outfits", "Insights"];
+  const direction = Math.sign(tabs.indexOf(t) - tabs.indexOf(tab));
   prefs.close();
   tab = t;
   toast("");
@@ -224,6 +227,20 @@ function go(t) {
   render();
   main.scrollTop = 0;
   scrollTo(0, 0);
+  tabAnimation?.cancel();
+  if (direction && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    $("#deck")
+      ?.getAnimations()
+      .filter((a) => a.animationName === "enter")
+      .forEach((a) => a.cancel());
+    tabAnimation = main.animate(
+      [
+        { opacity: 0.55, transform: "translateX(" + direction * 14 + "px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 225, easing: "cubic-bezier(.22,.7,.24,1)" },
+    );
+  }
 }
 function read() {
   return new Promise((ok, no) => {
@@ -554,18 +571,32 @@ function adjust(which) {
         ...s.contexts[which],
       }
     : context();
+  const basics =
+    sel("Occasion", "activity", c.activity, [
+      "Everyday",
+      "Office",
+      "Exercise",
+      "Dinner",
+      "Travel",
+      "Event",
+    ]) + sel("Mostly", "exposure", c.exposure, ["Mixed", "Indoors", "Outside"]);
+  if (!which)
+    return sheet(
+      "Day details",
+      basics,
+      (o) => {
+        date = day();
+        reset();
+        return save((x) => {
+          x.contexts[date] = { ...x.contexts[date], ...o };
+        });
+      },
+      "Apply",
+    );
   sheet(
-    which || "Day details",
+    which,
     fields(
-      sel("Occasion", "activity", c.activity, [
-        "Everyday",
-        "Office",
-        "Exercise",
-        "Dinner",
-        "Travel",
-        "Event",
-      ]),
-      sel("Mostly", "exposure", c.exposure, ["Mixed", "Indoors", "Outside"]),
+      basics,
       sel("Style level", "form", c.form, forms),
       sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
     ) +
@@ -602,25 +633,13 @@ function adjust(which) {
         "ban",
         c.ban,
       ) +
-      "</details>" +
-      (which
-        ? ""
-        : sel("Remember for", "scope", "date", [
-            ["date", "Today"],
-            ["routine", "This weekday or weekend routine"],
-          ])),
+      "</details>",
     async (o) => {
       if (+o.start > +o.end) throw Error("Return must follow departure.");
       o.room = cel(o.room);
-      let d = day(),
-        k = which || (o.scope === "routine" ? weekend(d) : d);
-      delete o.date;
-      delete o.scope;
       reset();
-      date = d;
       await save((x) => {
-        x.contexts[k] = o;
-        if (!which && k !== d) delete x.contexts[d];
+        x.contexts[which] = o;
       });
     },
     "Apply",
@@ -892,9 +911,22 @@ function today() {
       "Wearing today" +
       "</h2>" +
       btn(
-        "Change",
-        () => {
-          showAnother = true;
+        icon("undo") + "Undo",
+        async () => {
+          if (
+            s.feedback.some((e) => e.log === chosen.id) &&
+            !confirm("Undo this wear and its check-in?")
+          )
+            return;
+          await save(
+            (x) => {
+              x.logs = x.logs.filter((l) => l.id !== chosen.id);
+              x.feedback = x.feedback.filter((e) => e.log !== chosen.id);
+            },
+            "Wear undone",
+            false,
+          );
+          reset();
           seen = [key(chosen.ids)];
           render();
         },
@@ -1427,9 +1459,7 @@ function edit(i = { type: "" }, queue = []) {
       '</div><div id="seasonScale" hidden><div class="row"><span>Cold</span><output></output><span>Hot</span></div><input aria-label="Preferred weather" type="range" name="season" min="0" max="100" step="1" value="' +
       (i.season ?? 50) +
       '"></div></fieldset>' +
-      "<details><summary>Color</summary>" +
-      input("Color", "color", i.color) +
-      "</details>" +
+      input("Color", "color", i.color, "text", 'placeholder="e.g. Navy blue"') +
       '<div class="resistance">' +
       [
         ["water", "Water resistant"],
