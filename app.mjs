@@ -1087,6 +1087,8 @@ function bindDeck(deck) {
     deck.setPointerCapture(e.pointerId);
     deck.classList.add("dragging");
     let action = direction(x, y, 15);
+    // Tick when the colored glow appears or changes.
+    if (action && action !== deck.dataset.swipe) buzz();
     motion(deck, action, Math.hypot(x, y) / 65);
     deck.style.transform =
       "translate(" +
