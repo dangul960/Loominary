@@ -1,12 +1,34 @@
-// A 20x20 foreground crop, two dense ReLU layers and ten Fashion-MNIST classes.
+// Decode per-output int8 weights once. All garment inference stays on-device.
+const layers = [600, 72, 36, 10];
+export function decodeModel(buffer) {
+  if (
+    buffer.byteLength !== 47100 ||
+    new DataView(buffer).getUint32(0) !== 0x4c4d3138
+  )
+    throw Error("Invalid model");
+  let offset = 4;
+  const weights = [];
+  for (let i = 1; i < layers.length; i++) {
+    const columns = layers[i],
+      count = columns * layers[i - 1];
+    const scale = new Float32Array(buffer, offset, columns);
+    const bias = new Float32Array(buffer, offset + 4 * columns, columns);
+    offset += 8 * columns;
+    const packed = new Int8Array(buffer, offset, count);
+    offset += count;
+    const matrix = Float32Array.from(packed, (v, j) => v * scale[j % columns]);
+    if (!bias.every(Number.isFinite) || !matrix.every(Number.isFinite))
+      throw Error("Invalid model");
+    weights.push({ bias, matrix });
+  }
+  return weights;
+}
 let model;
 async function classifier() {
   model ??= fetch(new URL("./garments.bin", import.meta.url))
     .then(async (response) => {
       if (!response.ok) throw Error();
-      const data = new Float32Array(await response.arrayBuffer());
-      if (data.length !== 35366) throw Error();
-      return data;
+      return decodeModel(await response.arrayBuffer());
     })
     .catch(() => {
       model = null;
@@ -14,22 +36,76 @@ async function classifier() {
     });
   return model;
 }
-export function predictGarment(weights, input) {
-  let offset = 0;
-  for (const size of [80, 36, 10]) {
-    const output = new Float32Array(size);
-    for (const x of input)
-      for (let j = 0; j < size; j++) output[j] += x * weights[offset++];
-    for (let j = 0; j < size; j++) {
-      output[j] += weights[offset++];
-      if (size !== 10) output[j] = Math.max(0, output[j]);
+const angles = Array.from({ length: 8 }, (_, i) => [
+  Math.cos((i * Math.PI) / 8),
+  Math.sin((i * Math.PI) / 8),
+]);
+// Eight edge orientations per 4x4 patch complement the normalized silhouette.
+function visualFeatures(input) {
+  const features = new Float32Array(600);
+  features.set(input);
+  for (let i = 0; i < 400; i++) {
+    const x = i % 20,
+      y = Math.floor(i / 20);
+    const dx = (x < 19 ? input[i + 1] : 0) - (x ? input[i - 1] : 0);
+    const dy = (y < 19 ? input[i + 20] : 0) - (y ? input[i - 20] : 0);
+    if (!dx && !dy) continue;
+    const base = 400 + 8 * ((y >> 2) * 5 + (x >> 2));
+    for (let j = 0; j < 8; j++) {
+      const c = angles[j][0],
+        s = angles[j][1];
+      features[base + j] += Math.max(
+        0,
+        0.99 * Math.abs(dx * c + dy * s) - 0.84 * Math.abs(dy * c - dx * s),
+      );
     }
+  }
+  for (let i = 400; i < 600; i += 8) {
+    let norm = 0.1;
+    for (let j = i; j < i + 8; j++) norm += features[j] ** 2;
+    const scale = 2 / Math.sqrt(norm);
+    for (let j = i; j < i + 8; j++) features[j] *= scale;
+  }
+  return features;
+}
+function classify(weights, pixels) {
+  let input = visualFeatures(pixels);
+  for (const { bias, matrix } of weights) {
+    const output = bias.slice();
+    for (let i = 0; i < input.length; i++) {
+      const x = input[i];
+      if (!x) continue;
+      const base = i * output.length;
+      for (let j = 0; j < output.length; j++) output[j] += x * matrix[base + j];
+    }
+    if (output.length !== 10)
+      for (let j = 0; j < output.length; j++)
+        output[j] = Math.max(0, output[j]);
     input = output;
   }
   const peak = Math.max(...input),
     probs = Array.from(input, (x) => Math.exp(x - peak));
-  const sum = probs.reduce((x, y) => x + y);
-  return probs.map((x) => x / sum);
+  const sum = probs.reduce((a, b) => a + b);
+  return probs.map((v) => v / sum);
+}
+export function predictGarment(weights, pixels) {
+  const p = classify(weights, pixels);
+  if (Math.max(...p) > 0.75) return p;
+  // Recheck ambiguous bright garments with less glare and a mirrored view.
+  let bright = 0,
+    occupied = 0;
+  for (const v of pixels) {
+    if (v > 0.9) bright++;
+    if (v > 0) occupied++;
+  }
+  if (bright * 2 <= occupied) return p;
+  const flipped = new Float32Array(400);
+  for (let i = 0; i < 400; i++) {
+    const v = pixels[i + 19 - 2 * (i % 20)];
+    flipped[i] = v ? 0.58 + (v - 0.58) * 0.55 : 0;
+  }
+  const q = classify(weights, flipped);
+  return p.map((v, j) => (v + q[j]) / 2);
 }
 function recognize(weights, out, left, top, dw, dh) {
   if (!weights) return null;

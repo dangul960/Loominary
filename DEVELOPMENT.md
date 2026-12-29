@@ -12,7 +12,7 @@ IndexedDB stores schema 2 snapshots with revision checks and atomic replacement.
 
 engine.mjs filters unavailable and restricted pieces, then searches combinations with a bounded beam. Warmth targets use apparent temperature, activity, exposure, removable layers and indoor conditions. Rain and wind resistance are scored separately. Colors and fits are heuristics. Learning replays decaying bounded signals with stronger weight for wear reports. Undo a swipe on Today or remove a wear record and its associated feedback from Outfits. Explicit style rejections outweigh the saved outfit bonus. Names provide initial style and formality estimates. Edit a piece to override them. Occasion and dress code inform ranking.
 
-Run `node --test test.mjs`. 29 tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
+Run `node --test test.mjs`. 31 tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
 
 ## Limits
 
@@ -42,3 +42,9 @@ Location is requested automatically unless a fixed city was chosen or location w
 The app runs a small local classifier on the foreground mask and image brightness. Its ten labels map to six wardrobe categories. The data comes from Fashion-MNIST with extra overlapping shoe examples. The model cannot reliably distinguish every garment, particularly accessories and layers. Predictions below 50% category confidence leave the category blank. Users can correct names, category, color, style, fabric and temperature. Fabric and warmth are editable estimates based on garment type. Water and wind resistance always require confirmation.
 
 Tapping a piece on Today shows same-category alternatives scored with the rest of the outfit held fixed. Only an explicit replacement generates a preference event. Undo removes that event. Wear history contributes bounded item, occasion and whole-outfit preferences, excluding explicit style rejections. Color scoring groups neutral colors and considers hue distance for accents. Unknown color names incur no penalty.
+
+### Recognition model v18
+
+The classifier combines 400 silhouette and brightness values with 200 local edge features. Its two hidden layers have 72 and 36 units. Weights use signed 8-bit integers with per-output scales and floating-point biases. Uncertain bright objects get a second pass reflected horizontally at lower brightness. The classifier download shrank from 141,464 to 47,100 bytes. The segmentation model is unchanged.
+
+On 10,000 Fashion-MNIST test images, the JavaScript classifier improved ten-label accuracy from 86.84% to 88.64% and six-category accuracy from 92.86% to 93.72%. Inputs used a foreground bounding box, proportional resizing to 20×20, and a brightness threshold of 15. This benchmark excludes segmentation and does not establish camera accuracy.

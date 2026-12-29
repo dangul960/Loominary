@@ -413,13 +413,15 @@ test("partial forecasts skip missing humidity and require usable temperatures", 
 });
 
 import { paletteScore } from "./engine.mjs";
-import { predictGarment } from "./cutout.mjs";
+import { decodeModel, predictGarment } from "./cutout.mjs";
 import { readFileSync } from "node:fs";
 test("garment model is bundled and predicts a normalized distribution", () => {
   const data = readFileSync(new URL("./garments.bin", import.meta.url));
-  assert.equal(data.length, 35366 * 4);
+  assert.equal(data.length, 47100);
   const p = predictGarment(
-    new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4),
+    decodeModel(
+      data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+    ),
     new Float32Array(400).fill(0.7),
   );
   assert.equal(p.length, 10);
@@ -493,4 +495,30 @@ test("color families, accents and complementary shades affect actual rankings", 
     ],
   };
   assert(best(20, state).ids.includes("match"));
+});
+
+test("reject truncated, old and corrupt models", () => {
+  assert.throws(() => decodeModel(new ArrayBuffer(12)));
+  assert.throws(() => decodeModel(new ArrayBuffer(47100)));
+  const data = readFileSync(new URL("./garments.bin", import.meta.url));
+  data.writeFloatLE(NaN, 4);
+  assert.throws(() =>
+    decodeModel(
+      data.buffer.slice(data.byteOffset, data.byteOffset + data.length),
+    ),
+  );
+});
+test("trouser silhouette survives quantization and repeated inference", () => {
+  const data = readFileSync(new URL("./garments.bin", import.meta.url));
+  const model = decodeModel(
+    data.buffer.slice(data.byteOffset, data.byteOffset + data.length),
+  );
+  const pixels = Float32Array.from({ length: 400 }, (_, i) => {
+    const x = i % 20,
+      y = Math.floor(i / 20);
+    return x >= 5 && x < 15 && (y < 6 || x < 9 || x > 10) ? 0.8 : 0;
+  });
+  const p = predictGarment(model, pixels);
+  assert(p[1] > 0.9);
+  assert.deepEqual(predictGarment(model, pixels), p);
 });
