@@ -1536,28 +1536,54 @@ function gallery() {
       filter !== "All" ? "on" : "",
       "Filter wardrobe",
     ) +
-    '</div><div class="row">' +
-    (filter === "All"
-      ? "<small>" + s.items.length + " pieces</small>"
-      : btn(
-          esc(filter) + " ×",
-          () => {
-            filter = "All";
-            render();
-          },
-          "tiny on",
-        )) +
+    '</div><div id="selectionBar" class="row"><div id="bulk"></div>' +
     btn(
       selecting ? "Cancel" : "Select",
       () => {
         selecting = !selecting;
         selected = [];
-        render();
+        $("#selectionBar > button").textContent = selecting
+          ? "Cancel"
+          : "Select";
+        syncSelection();
       },
       "plain",
     ) +
-    '</div><div id="bulk"></div><div class="grid" id="gallery"></div>'
+    '</div><div class="grid" id="gallery"></div>'
   );
+}
+function syncSelection() {
+  const bulk = $("#bulk");
+  if (selecting) {
+    if (!bulk.querySelector(".danger"))
+      bulk.innerHTML = btn("Delete", () => deletePieces(selected), "danger");
+    const action = bulk.querySelector("button");
+    action.disabled = !selected.length;
+    action.textContent = selected.length
+      ? "Delete (" + selected.length + ")"
+      : "Delete";
+  } else {
+    bulk.innerHTML =
+      filter === "All"
+        ? "<small>" + s.items.length + " pieces</small>"
+        : btn(
+            esc(filter) + " ×",
+            () => {
+              filter = "All";
+              render();
+            },
+            "tiny on",
+          );
+  }
+  for (const button of $("#gallery").children) {
+    if (!button.dataset.piece) continue;
+    if (selecting)
+      button.setAttribute(
+        "aria-pressed",
+        String(selected.includes(button.dataset.piece)),
+      );
+    else button.removeAttribute("aria-pressed");
+  }
 }
 function tiles() {
   let list = s.items.filter(
@@ -1572,25 +1598,25 @@ function tiles() {
     list
       .map((i) =>
         btn(
-          pic(i) + esc(i.name) + "<br><small>" + esc(i.type) + "</small>",
+          pic(i) +
+            esc(i.name) +
+            "<br><small>" +
+            esc(i.type) +
+            '</small><span class="picked">' +
+            icon("check") +
+            "</span>",
           () => {
             if (!selecting) return edit(i);
             selected = toggle(selected, i.id);
-            tiles();
+            syncSelection();
           },
-          selected.includes(i.id) ? "on" : "",
         ),
       )
       .join("") || "<p>No pieces here yet.</p>";
-  $("#bulk").innerHTML = selected.length
-    ? btn(
-        "Delete " +
-          selected.length +
-          (selected.length === 1 ? " piece" : " pieces"),
-        () => deletePieces(selected),
-        "wide danger",
-      )
-    : "";
+  list.forEach(
+    (piece, n) => ($("#gallery").children[n].dataset.piece = piece.id),
+  );
+  syncSelection();
 }
 const toggle = (a, id) =>
   a.includes(id) ? a.filter((x) => x !== id) : [...a, id];
