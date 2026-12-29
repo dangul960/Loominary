@@ -2088,6 +2088,7 @@ function tiles() {
           () => {
             if (!selecting) return edit(i);
             selected = toggle(selected, i.id);
+            if (!selected.length) selecting = false;
             syncSelection();
           },
         ),
