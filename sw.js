@@ -1,17 +1,30 @@
-const v = "loominary-1",
+const v = "loominary-2",
   files = [
     "./",
     "index.html",
     "style.css",
     "app.mjs",
     "engine.mjs",
+    "cutout.mjs",
+    "segment.mjs",
+    "ort.wasm.bundle.min.mjs",
+    "ort-wasm-simd-threaded.mjs",
+    "ort-wasm-simd-threaded.wasm",
+    "u2netp.onnx",
     "closet.webp",
     "small.png",
     "icon.png",
     "app.webmanifest",
   ];
 self.oninstall = (e) =>
-  e.waitUntil(caches.open(v).then((c) => c.addAll(files)));
+  e.waitUntil(
+    caches
+      .open(v)
+      .then((c) =>
+        c.addAll(files.map((file) => new Request(file, { cache: "reload" }))),
+      )
+      .then(() => self.skipWaiting()),
+  );
 self.onactivate = (e) =>
   e.waitUntil(
     caches

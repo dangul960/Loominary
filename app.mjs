@@ -1,3 +1,4 @@
+import { isolate } from "./cutout.mjs";
 import {
   types,
   key,
@@ -6,6 +7,9 @@ import {
   migrate,
   rank,
   learn,
+  describe,
+  offset,
+  thermal,
   weather,
 } from "./engine.mjs";
 const $ = (s) => document.querySelector(s),
@@ -111,7 +115,9 @@ function sheet(title, body, save, caption = "Save") {
     btn(icon("close"), () => modal.close(), "plain", "Close") +
     "</div><form>" +
     body +
-    (save ? '<button class="wide primary">' + caption + "</button>" : "") +
+    (save && caption
+      ? '<button class="wide primary">' + caption + "</button>"
+      : "") +
     "</form>";
   modal.querySelector("form").onsubmit = async (e) => {
     e.preventDefault();
@@ -280,6 +286,9 @@ function sample() {
 async function load(mode) {
   if (busy) return;
   demo = mode;
+  loading = false;
+  locationIssue = "";
+  lastFix = 0;
   request++;
   s = migrate((await read()) || (demo ? sample() : fresh()));
   reset();
@@ -303,15 +312,89 @@ const forecast = (loc) =>
       loc.longitude +
       "&timezone=auto&forecast_days=14&hourly=temperature_2m,apparent_temperature,precipitation_probability,wind_speed_10m,relative_humidity_2m,snowfall",
   );
-async function refresh(force = false) {
+let locationIssue = "",
+  lastFix = 0;
+async function locate() {
+  if (!navigator.geolocation) throw Error("Device location is unavailable.");
+  const position = await new Promise((resolve, reject) =>
+    navigator.geolocation.getCurrentPosition(
+      resolve,
+      (err) =>
+        reject(
+          Error(
+            err.code === 1
+              ? "Location permission denied."
+              : "Could not get your location.",
+          ),
+        ),
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+    ),
+  );
+  return {
+    name: "Current location",
+    latitude: +position.coords.latitude.toFixed(2),
+    longitude: +position.coords.longitude.toFixed(2),
+    auto: true,
+  };
+}
+async function refresh(force = false, enable = false) {
+  if (demo || (loading && !force)) return;
   let loc = s.prefs.loc,
     id = ++request;
-  loading = false;
-  if (demo || !loc || (!force && Date.now() - s.cache?.at < 3600000)) return;
+  if (!loc && !enable) {
+    const permission = await navigator.permissions
+      ?.query({ name: "geolocation" })
+      .catch(() => null);
+    if (id !== request || permission?.state !== "granted" || s.prefs.manual)
+      return;
+    enable = true;
+  }
+  const fresh = Date.now() - s.cache?.at < 3600000;
+  if (
+    !force &&
+    !enable &&
+    fresh &&
+    (!loc?.auto || Date.now() - lastFix < 300000)
+  )
+    return;
   loading = true;
   if (!modal.open && tab === "Today") render();
   try {
-    let data = await forecast(loc);
+    if (enable || loc?.auto) {
+      let next;
+      try {
+        next = await locate();
+      } catch (err) {
+        if (id !== request) return;
+        locationIssue = err.message;
+        if (enable && !modal.open && tab === "Today")
+          locationSheet(false, err.message);
+        return;
+      }
+      if (id !== request) return;
+      locationIssue = "";
+      lastFix = Date.now();
+      const moved =
+        !loc?.auto ||
+        Math.abs(next.latitude - loc.latitude) > 0.02 ||
+        Math.abs(next.longitude - loc.longitude) > 0.02;
+      if (!moved && !force && fresh) return;
+      if (moved) {
+        loc = next;
+        await save(
+          (x) => {
+            x.prefs.loc = loc;
+            delete x.prefs.manual;
+            delete x.cache;
+          },
+          "",
+          false,
+        );
+        if (id !== request) return;
+      }
+    }
+    if (!navigator.onLine) return;
+    const data = await forecast(loc);
     if (id !== request) return;
     if (!data.hourly?.time?.length || busy) throw Error();
     await save(
@@ -324,14 +407,37 @@ async function refresh(force = false) {
   } finally {
     if (id === request) {
       loading = false;
-      if (!modal.open && tab === "Today") render();
+      if (!modal.open && ["Today", "Settings"].includes(tab)) render();
     }
   }
 }
-function locationSheet(trip) {
+function useLocation() {
+  modal.close();
+  return refresh(true, true);
+}
+async function forgetLocation() {
+  request++;
+  loading = false;
+  locationIssue = "";
+  await save((x) => {
+    delete x.prefs.loc;
+    delete x.cache;
+    x.prefs.manual = true;
+  });
+}
+function locationSheet(trip, issue = "") {
   sheet(
     "Find a city",
-    input("City or postal code", "q", "", "text", "required") +
+    (issue
+      ? '<p class="warn">' +
+        esc(issue) +
+        " Choose a city or enable location in browser settings.</p>"
+      : "") +
+      (!trip && !demo
+        ? btn("Use my location", useLocation, "wide on") +
+          (s.prefs.loc ? btn("Clear location", forgetLocation, "wide") : "")
+        : "") +
+      input("City or postal code", "q", "", "text", "required") +
       "<p>Searches and coordinates go to Open-Meteo. Photos stay here.</p>",
     async (o) => {
       let data = await json(
@@ -353,6 +459,8 @@ function locationSheet(trip) {
                 };
                 if (trip) return packing(loc);
                 request++;
+                loading = false;
+                locationIssue = "";
                 await save((x) => {
                   x.prefs.loc = loc;
                   delete x.cache;
@@ -478,7 +586,7 @@ function adjust(which) {
 function pic(i) {
   return (
     '<div class="pic">' +
-    (i.photo
+    (i.photo && i.cutout
       ? '<img alt="" src="' + esc(i.photo) + '">'
       : Number.isInteger(i.tile)
         ? '<div class="demo" style="background-position:' +
@@ -513,7 +621,13 @@ function sky(w) {
     '<section class="sky">' +
     art +
     '<div><div class="upper">' +
-    esc(demo ? "Sample forecast" : s.prefs.loc?.name || "Local weather") +
+    esc(
+      demo
+        ? "Sample forecast"
+        : locationIssue && s.prefs.loc?.auto
+          ? "Last known location"
+          : s.prefs.loc?.name || "Local weather",
+    ) +
     "</div>" +
     (w
       ? '<div class="degree">' +
@@ -542,9 +656,16 @@ function sky(w) {
             : "Dress for the day") +
         "</h3>") +
     (!demo
-      ? btn(
+      ? (!s.prefs.loc
+          ? btn(
+              loading ? "Locating…" : "Use my location",
+              useLocation,
+              "tiny",
+            ) + " "
+          : "") +
+        btn(
           !s.prefs.loc
-            ? "Set location"
+            ? "Choose city"
             : loading
               ? "Updating…"
               : s.cache
@@ -552,9 +673,22 @@ function sky(w) {
                   new Date(s.cache.at).toLocaleString() +
                   " ↻"
                 : "Retry",
-          () => (s.prefs.loc ? refresh(true) : locationSheet()),
+          () =>
+            s.prefs.loc && !locationIssue
+              ? refresh(true)
+              : locationSheet(false, locationIssue),
           "tiny",
         )
+      : "") +
+    (!demo && !s.prefs.loc
+      ? "<small>Approximate coordinates go to Open-Meteo.</small>"
+      : "") +
+    (locationIssue
+      ? "<small>" +
+        esc(locationIssue) +
+        " " +
+        btn("Choose city", () => locationSheet(), "tiny") +
+        "</small>"
       : "") +
     (date !== day() ? "<small>Forecast may change</small>" : "") +
     "</div></section>"
@@ -621,6 +755,9 @@ function today() {
     (worn
       ? '<div class="panel">Worn · ' +
         names(worn.ids) +
+        "<p>" +
+        checkSummary(worn) +
+        "</p>" +
         btn("How did it feel?", () => feedback(worn.ids, worn), "wide on") +
         "</div>"
       : "") +
@@ -777,7 +914,7 @@ function requestLook() {
 }
 function explain(r, c, w) {
   let a = r.ids.map(item),
-    m = learn(s.feedback);
+    m = learn(s.feedback, s.logs);
   let outer = a.filter((i) =>
     ["Midlayer", "Coat", "Scarf", "Gloves", "Hat"].includes(i.type),
   );
@@ -817,7 +954,9 @@ function explain(r, c, w) {
           ...new Set(a.flatMap((i) => [i.color, i.second]).filter(Boolean)),
         ].join(" · "),
       ) +
-      "</p><small>Ranked for comfort, weather protection, dress, color, recent wear and " +
+      "</p>" +
+      personalSummary(m, c, w) +
+      "<small>Ranked for comfort, weather protection, dress, color, recent wear and " +
       Object.keys(m).length +
       " learned weights. Warmth is an estimate.</small>",
   );
@@ -864,56 +1003,41 @@ function piece(id, ids) {
   );
 }
 const statuses = ["Ready", "Laundry", "Unavailable", "Seasonal", "Archived"];
-async function photo(file, zoom = 1, offset = 50, remove = false) {
-  let img = new Image(),
-    url = URL.createObjectURL(file);
-  try {
-    img.src = url;
-    await img.decode();
-    let canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 640;
-    let g = canvas.getContext("2d"),
-      scale = (640 / Math.max(img.width, img.height)) * zoom;
-    g.fillStyle = "white";
-    g.fillRect(0, 0, 640, 640);
-    g.drawImage(
-      img,
-      (640 - img.width * scale) / 2,
-      ((640 - img.height * scale) * offset) / 100,
-      img.width * scale,
-      img.height * scale,
-    );
-    if (remove) {
-      let data = g.getImageData(0, 0, 640, 640),
-        a = data.data;
-      for (let j = 0; j < a.length; j += 4)
-        if (Math.min(a[j], a[j + 1], a[j + 2]) > 215)
-          a[j] = a[j + 1] = a[j + 2] = 255;
-      g.putImageData(data, 0, 0);
-    }
-    return canvas.toDataURL("image/jpeg", 0.82);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 function edit(i = { type: "Top", status: "Ready" }, queue = []) {
   let files = queue,
     src = i.photo,
-    working = Promise.resolve();
+    version = 0,
+    processing = false,
+    failed = false;
   let worn = s.logs.filter((l) => l.kind === "Worn" && l.ids.includes(i.id));
   sheet(
     i.id ? "Edit piece" : "Add clothes",
     '<div class="mini" id="preview">' +
       pic(i) +
-      "</div><label>Photo or camera" +
-      (!i.id ? " · select several to add in sequence" : "") +
-      '<input type="file" id="photos" accept="image/*" ' +
+      '</div><div class="line capture">' +
+      btn("Take photo", () => el.camera.click(), "on") +
+      btn("Choose " + (i.id ? "photo" : "photos"), () => el.photos.click()) +
+      '<input hidden type="file" accept="image/*" capture="environment" id="camera">' +
+      '<input hidden type="file" id="photos" accept="image/*" ' +
       (i.id ? "" : "multiple") +
-      "></label><details><summary>Crop new photo</summary>" +
-      input("Zoom", "zoom", 1, "range", 'min="1" max="3" step=".05"') +
-      input("Vertical position", "offset", 50, "range") +
-      sel("Clean light background", "clean", "No", yes) +
-      "</details>" +
+      '></div><small>Lay one piece flat on a contrasting surface. Only the cutout is saved.</small><p role="status" id="cutStatus"></p><div class="line">' +
+      (i.photo
+        ? btn(
+            "Reprocess photo",
+            async () => {
+              start([await (await fetch(i.photo)).blob()]);
+            },
+            "plain",
+          )
+        : "") +
+      '<button type="button" id="cancelCut" hidden>Discard new photo</button></div>' +
+      '<details hidden id="refine"><summary>Refine cutout</summary><small>Slide to adjust edges. Brush to erase background or restore missing fabric. Adjusting edges resets brush edits.</small>' +
+      input("Edge trim", "trim", 50, "range", "min=12 max=88") +
+      fields(
+        sel("Brush", "mode", "Erase", ["Erase", "Restore"]),
+        input("Brush size", "size", 18, "range", "min=3 max=55"),
+      ) +
+      '<canvas aria-label="Brush over the cutout" id="brush"></canvas><button type="button" id="resetCut">Reset cutout</button></details>' +
       input("Name", "name", i.name, "text", 'required maxlength="100"') +
       fields(
         sel("Category", "type", i.type, types),
@@ -995,7 +1119,8 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
           )
         : ""),
     async (o) => {
-      await working;
+      if (processing || failed)
+        throw Error("Wait for a valid cutout or discard this photo.");
       if (!o.name.trim()) throw Error("Enter a name");
       if (o.min && o.max && +o.min > +o.max) throw Error("Invalid range");
       if (
@@ -1008,14 +1133,15 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
         !confirm("Possible duplicate. Save anyway?")
       )
         return;
-      delete o.zoom;
-      delete o.offset;
-      delete o.clean;
+      delete o.trim;
+      delete o.mode;
+      delete o.size;
       let next = {
         ...i,
         ...o,
         id: i.id || uid(),
         photo: src,
+        cutout: src !== i.photo ? true : i.cutout,
         heat: +o.heat,
         min: cel(o.min),
         max: cel(o.max),
@@ -1032,35 +1158,122 @@ function edit(i = { type: "Top", status: "Ready" }, queue = []) {
   );
   const form = modal.querySelector("form"),
     el = form.elements;
-  function update() {
-    if (!files.length) return;
-    working = photo(
-      files[0],
-      +el.zoom.value,
-      +el.offset.value,
-      el.clean.value === "Yes",
-    ).then((data) => {
-      src = data;
-      form.querySelector("#preview").innerHTML = pic({ photo: src });
-    });
-    working.catch(() => toast("Choose a supported photo"));
+  const preview = form.querySelector("#preview"),
+    status = form.querySelector("#cutStatus"),
+    refine = form.querySelector("#refine"),
+    submit = form.querySelector("button:not([type])"),
+    cancel = form.querySelector("#cancelCut");
+  let colorHint = "",
+    autoName = "";
+  function state(text, loading = false, error = false) {
+    processing = loading;
+    failed = error;
+    status.textContent = text;
+    status.className = error ? "warn" : "";
+    submit.disabled = loading || error;
   }
-  function start() {
-    if (!files.length) return;
-    if (!el.namedItem("name").value)
-      el.namedItem("name").value = files[0].name.replace(/\.[^.]+$/, "");
-    form.querySelector("[type=file]").parentNode.firstChild.textContent =
-      files.length + " remaining";
-    update();
-  }
-  el.photos.onchange = (e) => {
-    files = [...e.target.files];
-    start();
+  cancel.onclick = () => {
+    version++;
+    files = [];
+    src = i.photo;
+    preview.innerHTML = pic(i);
+    refine.hidden = cancel.hidden = true;
+    el.photos.value = el.camera.value = "";
+    if (el.color.value === colorHint) el.color.value = i.color || "";
+    if (el.namedItem("name").value === autoName)
+      el.namedItem("name").value = i.name || "";
+    state("");
   };
-  for (let k of ["zoom", "offset", "clean"]) el[k].onchange = update;
-  el.namedItem("type").onchange = (e) =>
-    (el.heat.value = heats[types.indexOf(e.target.value)]);
-  start();
+  async function start(batch) {
+    if (!batch.length) return;
+    files = batch;
+    const id = ++version;
+    let name = el.namedItem("name");
+    if (!name.value || name.value === autoName)
+      name.value = autoName = (files[0].name || "").replace(/\.[^.]+$/, "");
+    refine.hidden = true;
+    refine.open = false;
+    cancel.hidden = false;
+    preview.innerHTML =
+      '<div class="pic pending">' + icon("Wardrobe") + "</div>";
+    state("Isolating garment on this device…", true);
+    try {
+      const cut = await isolate(files[0]);
+      if (version !== id || !form.isConnected) return;
+      function finish() {
+        try {
+          let result = cut.render();
+          src = result.src;
+          if (!el.color.value || el.color.value === colorHint)
+            el.color.value = colorHint = result.color;
+          if (
+            !name.value ||
+            (name.value === autoName &&
+              /^(img|image|dsc|pxl|photo)[-_0-9]*$/i.test(autoName))
+          )
+            name.value = autoName =
+              el.color.value + " " + el.namedItem("type").value.toLowerCase();
+          preview.innerHTML = pic({ photo: src, cutout: true });
+          state(
+            "Background removed" +
+              (files.length > 1
+                ? " · " + (files.length - 1) + " more after saving"
+                : ""),
+          );
+        } catch (err) {
+          preview.innerHTML = "";
+          state(err.message, false, true);
+        }
+      }
+      el.trim.value = 50;
+      let draw = cut.refine(
+        form.querySelector("#brush"),
+        el.mode,
+        el.size,
+        finish,
+      );
+      el.trim.onchange = () => {
+        cut.adjust(+el.trim.value);
+        draw();
+        finish();
+      };
+      form.querySelector("#resetCut").onclick = () => {
+        el.trim.value = 50;
+        el.trim.onchange();
+      };
+      refine.hidden = false;
+      finish();
+    } catch (err) {
+      if (version === id) {
+        preview.innerHTML = "";
+        state(err.message, false, true);
+      }
+    }
+  }
+  el.photos.onchange = el.camera.onchange = (e) => {
+    let list = [...e.target.files];
+    e.target.value = "";
+    start(list);
+  };
+  el.namedItem("type").onchange = (e) => {
+    el.heat.value = heats[types.indexOf(e.target.value)];
+    if (
+      el.namedItem("name").value === autoName &&
+      autoName.startsWith(colorHint + " ")
+    )
+      el.namedItem("name").value = autoName =
+        colorHint + " " + e.target.value.toLowerCase();
+  };
+  if (!queue.length && i.photo && !i.cutout) {
+    cancel.hidden = false;
+    state("Preparing your previous photo…", true);
+    fetch(i.photo)
+      .then((r) => r.blob())
+      .then((blob) => {
+        if (!version && form.isConnected) start([blob]);
+      })
+      .catch(() => state("Choose a replacement photo.", false, true));
+  } else start(queue);
 }
 function gallery() {
   return (
@@ -1188,6 +1401,8 @@ function log(ids, kind, suggested = false, d = date, prior) {
         date: d,
         ids,
         activity: context(d).activity,
+        features: describe(ids.map(item)),
+        climate: climate(d, ids),
         suggested,
         regen: suggested ? regen : 0,
       };
@@ -1239,10 +1454,43 @@ function builder(ids = [], prior) {
   }
   draw();
 }
+function climate(d, ids) {
+  const c = context(d),
+    w = getWeather(d),
+    m = learn(s.feedback, s.logs);
+  let actual = 0,
+    base = 0;
+  for (let id of ids) {
+    const i = item(id),
+      h = Math.max(0, +i.heat + (m["heat " + id] || 0));
+    actual += h;
+    if (
+      c.carry === "No" ||
+      !["Coat", "Midlayer", "Hat", "Gloves", "Scarf"].includes(i.type)
+    )
+      base += h;
+  }
+  const outside = w ? (w.cold + w.hot) / 2 : null;
+  return {
+    Outside: outside,
+    Indoors: +c.room,
+    actual,
+    base,
+    walk: +c.walk,
+    bias: +s.prefs.bias,
+    zone: c.exposure === "Indoors" ? "Indoors" : "Outside",
+  };
+}
+function checkSummary(l) {
+  return s.feedback
+    .filter((e) => e.log === l.id)
+    .map((e) => esc(e.reason + (thermal(e) && e.zone ? " · " + e.zone : "")))
+    .join(" / ");
+}
 function record(ids, reason, l, o = {}) {
-  let clothes = ids.map(item),
-    props = (k) => clothes.map((i) => i[k]);
-  let e = {
+  const clothes = ids.map(item),
+    env = l?.climate || climate(l?.date || date, ids);
+  const e = {
     id: uid(),
     ids,
     date: l?.date || date,
@@ -1250,58 +1498,131 @@ function record(ids, reason, l, o = {}) {
     log: l?.id,
     activity: l?.activity || context().activity,
     reason,
-    features: {
-      Color: props("color"),
-      Style: props("style"),
-      Pattern: props("pattern"),
-      Formality: props("form"),
-    },
+    features: o.item
+      ? describe([item(o.item)])
+      : l?.features || describe(clothes),
     layers: clothes.some((i) => ["Midlayer", "Coat"].includes(i.type)),
     ...o,
   };
-  return save((x) => {
-    if (l) x.feedback = x.feedback.filter((a) => a.log !== l.id);
-    else
-      x.feedback = x.feedback.filter(
-        (a) => a.worn || a.date !== date || key(a.ids) !== key(ids),
+  if (thermal(e)) {
+    e.zone = e.zone || env.zone;
+    e.temp = env[e.zone];
+    if (Number.isFinite(e.temp)) {
+      let target = Math.max(
+        1,
+        (25 - e.temp) / 3.3 + env.bias - (e.zone === "Outside" ? env.walk : 0),
       );
+      let actual = e.zone === "Outside" ? env.actual : env.base;
+      if (e.zone === "Outside" || env.base === env.actual)
+        e.residual = actual - target;
+    }
+  } else delete e.zone;
+  return save((x) => {
+    x.feedback = x.feedback.filter((a) => {
+      let same = l
+        ? a.log === l.id
+        : !a.worn && a.date === date && key(a.ids) === key(ids);
+      return (
+        !same || thermal(a) !== thermal(e) || (thermal(e) && a.zone !== e.zone)
+      );
+    });
     x.feedback.push(e);
   }, "Feedback saved · Undo in Insights");
 }
 function feedback(ids, l) {
+  const env = l?.climate || climate(l?.date || date, ids);
+  let zone = () => modal.querySelector("[name=zone]").value;
   sheet(
     l ? "Comfort check" : "What missed?",
     (l
-      ? btn("Comfortable", () => record(ids, "Comfortable", l), "wide on")
+      ? "<p>" +
+        names(ids) +
+        "</p><small>" +
+        checkSummary(l) +
+        "</small>" +
+        sel("Where", "zone", env.zone, ["Outside", "Indoors"]) +
+        '<div class="line">' +
+        [
+          ["Cold", "Too cold"],
+          ["Comfortable", "Comfortable"],
+          ["Hot", "Too warm"],
+        ]
+          .map(([r, t]) =>
+            btn(t, () => record(ids, r, l, { zone: zone() }), "on"),
+          )
+          .join("") +
+        "</div><p>Rate the style separately. Each location keeps its own comfort rating.</p>" +
+        btn("Loved the look", () => record(ids, "Like", l), "wide")
       : "") +
-      sel(
-        "Reason",
-        "reason",
-        "",
-        l
-          ? ["Cold", "Hot", "Fit", "Comfort", "Style", "Layers", "Occasion"]
-          : [
-              "Dislike",
-              "Cold",
-              "Hot",
-              "Color",
-              "Pattern",
-              "Style",
-              "Formality",
-              "Comfort",
-              "Fit",
-              "Variety",
-              "Layers",
-              "Occasion",
-            ],
-      ) +
-      sel("Where", "zone", "Outside", ["Outside", "Indoors"]) +
+      (l
+        ? "<details><summary>Give specific feedback</summary>"
+        : sel("Where", "zone", env.zone, ["Outside", "Indoors"])) +
+      sel("Reason", "reason", "Dislike", [
+        ["Dislike", "Dislike combination"],
+        ["Cold", "Too cold"],
+        ["Hot", "Too warm"],
+        ["Color", "Poor colors"],
+        ["Pattern", "Pattern mismatch"],
+        ["Style", "Wrong style"],
+        ["Formality", "Wrong formality"],
+        ["Comfort", "Uncomfortable"],
+        ["Fit", "Poor fit"],
+        ["Variety", "Too repetitive"],
+        ["Layers", "Wrong layers"],
+        ["Occasion", "Wrong occasion"],
+        ["Like", "Like"],
+      ]) +
       sel("Applies to", "item", "", [
         ["", "Whole outfit"],
         ...ids.map((id) => [id, item(id).name]),
       ]) +
-      input("Notes", "notes"),
+      input("Notes", "notes") +
+      (l
+        ? '<button class="wide primary" type="submit">Save detail</button></details>'
+        : ""),
     (o) => record(ids, o.reason, l, o),
+    l ? "" : "Save feedback",
+  );
+}
+function personalSummary(m, c, w) {
+  let outside = offset(
+      m,
+      "Outside",
+      c.activity,
+      w ? (w.cold + w.hot) / 2 : null,
+    ),
+    inside = offset(m, "Indoors", c.activity, +c.room);
+  let direction = (v) =>
+    Math.abs(v) < 0.1 ? "balanced" : v > 0 ? "warmer" : "cooler";
+  let traits = Object.entries(m)
+    .filter(
+      ([k, v]) => /^(Style|Color|Fit|Pattern) /.test(k) && Math.abs(v) > 0.15,
+    )
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, 4);
+  let signals = s.feedback.filter((e) => e.worn).length;
+  return (
+    '<section class="panel"><h3>Your preferences</h3><p>' +
+    esc(c.activity) +
+    " · " +
+    direction(outside) +
+    " outside, " +
+    direction(inside) +
+    " indoors.</p>" +
+    traits
+      .map(
+        ([k, v]) =>
+          '<span class="badge">' +
+          (v > 0 ? "More " : "Less ") +
+          esc(k.split(" ").slice(1).join(" ")) +
+          "</span> ",
+      )
+      .join("") +
+    "<p>" +
+    signals +
+    " wear ratings · " +
+    s.feedback.filter((e) => !e.worn).length +
+    " first impressions</p><small>Confirmed wears give small style signals. Check in after wearing a look to refine warmth and fit.</small></section>"
   );
 }
 function outfits() {
@@ -1337,6 +1658,7 @@ function outfits() {
             .join("") +
           "</div>" +
           names(l.ids) +
+          (l.kind === "Worn" ? "<p>" + checkSummary(l) + "</p>" : "") +
           '<div class="line">' +
           (l.kind === "Worn"
             ? btn("Check in", () => feedback(l.ids, l), "on")
@@ -1457,7 +1779,7 @@ function insights() {
         : "—",
     ],
   ];
-  let model = learn(events),
+  let model = learn(events, s.logs),
     readable = (k) =>
       k
         .split(/(\s|\|)/)
@@ -1488,7 +1810,9 @@ function insights() {
           "</div>",
       )
       .join("") +
-    '</div><section class="panel"><h2>Comfort over time</h2><p>' +
+    "</div>" +
+    personalSummary(model, context(day()), getWeather(day())) +
+    '<section class="panel"><h2>Comfort over time</h2><p>' +
     (comfort.length >= 10
       ? "First five " +
         rate(good(comfort.slice(0, 5)), 5) +
@@ -1501,15 +1825,22 @@ function insights() {
       .join("") +
     "</section><details><summary>Learned preferences · " +
     events.length +
-    " signals</summary><p>Positive scores favor a choice or add warmth. Negative heat means a piece feels lighter. Scores fade with new feedback and stop at ±4. Worn feedback carries more weight.</p>" +
+    " signals</summary><p>Positive scores favor a choice or add warmth. Negative heat means a piece feels lighter. Style and thermal signals fade independently. Worn feedback carries more weight.</p>" +
     Object.entries(model)
       .map(([k, v]) => "<p>" + esc(readable(k)) + " · " + v.toFixed(2) + "</p>")
       .join("") +
     btn(
       "Reset learning",
       () => {
-        if (confirm("Clear all feedback?"))
-          return save((x) => (x.feedback = []));
+        if (
+          confirm(
+            "Reset ratings and learned style signals? Your wear history stays intact.",
+          )
+        )
+          return save((x) => {
+            x.feedback = [];
+            x.logs.forEach((l) => delete l.features);
+          });
       },
       "wide",
     ) +
@@ -1519,7 +1850,17 @@ function insights() {
       .map(
         (e) =>
           "<p>" +
-          esc(e.date + " · " + e.reason) +
+          esc(
+            [
+              e.date,
+              e.reason,
+              e.zone,
+              Number.isFinite(e.temp) ? temp(e.temp) : "",
+              e.item ? item(e.item)?.name : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ) +
           " · " +
           names(e.ids) +
           " " +
@@ -1600,11 +1941,13 @@ function settings() {
   let p = s.prefs;
   return (
     '<div class="settings"><h1>Settings</h1><div class="panel"><h3>Daily defaults</h3>' +
-    btn(
-      esc(p.loc?.name || "Set weather location"),
-      () => locationSheet(),
-      "wide",
-    ) +
+    (!demo
+      ? btn(
+          esc(p.loc?.name || "Set weather location"),
+          () => locationSheet(),
+          "wide",
+        )
+      : "<p>Demo uses sample weather.</p>") +
     btn(
       "Preferences · °" + esc(p.unit),
       () =>
@@ -1640,7 +1983,7 @@ function settings() {
       () => load(!demo),
       "wide",
     ) +
-    '<p>Demo data stays separate. Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. Location searches and forecast coordinates are sent to this service.</p></div>'
+    '<p>Demo data stays separate. Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. Device coordinates are rounded to two decimals. City searches and forecast coordinates go to this service. Tap the location above to change or clear it.</p></div>'
   );
 }
 function render() {
@@ -1717,6 +2060,11 @@ function render() {
   }
 }
 async function start() {
+  if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener("controllerchange", () =>
+      toast("Update ready. Reopen Loominary to use it."),
+    );
+  }
   if ("serviceWorker" in navigator)
     navigator.serviceWorker
       .register("./sw.js")
@@ -1740,6 +2088,9 @@ async function start() {
     }
   });
   window.addEventListener("online", () => refresh(true));
+  setInterval(() => {
+    if (!document.hidden && !modal.open && !busy && s.prefs.loc) refresh();
+  }, 900000);
 }
 start().catch(
   (e) => (main.textContent = "Unable to open local storage. " + e.message),

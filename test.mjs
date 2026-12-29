@@ -83,7 +83,7 @@ test("targeted feedback, bounded, reversible", () => {
   assert(
     learn([e])["heat parka"] < learn([{ ...e, worn: false }])["heat parka"],
   );
-  assert.equal(learn(Array(100).fill(e))["heat parka"], -4);
+  assert.equal(learn(Array(100).fill(e))["heat parka"], -2);
   assert(!learn([e]).sensitivity);
   assert(!learn([])["heat parka"]);
 });
@@ -128,4 +128,80 @@ test("simulated warm and cold users vs fixed baseline", () => {
     console.log({ bias, base: base / 60, personal: personal / 60 });
     assert(personal < base);
   }
+});
+import { describe, offset } from "./engine.mjs";
+test("style generalizes to unworn items and unlearning restores baseline", () => {
+  let a = {
+    ...fresh(),
+    items: [
+      g("first", "Top", 1, { style: "Sport" }),
+      g("second", "Top", 1, { style: "Classic" }),
+      g("pants", "Bottom", 1),
+    ],
+  };
+  let liked = {
+    reason: "Like",
+    ids: ["old"],
+    worn: true,
+    features: describe([{ style: "Classic" }]),
+    activity: "Office",
+  };
+  assert(best(18, a).ids.includes("first"));
+  a.feedback = Array(5).fill(liked);
+  assert(best(18, a).ids.includes("second"));
+  a.feedback.push(...Array(10).fill({ ...liked, reason: "Style" }));
+  assert(best(18, a).ids.includes("first"));
+  a.feedback = [];
+  assert(best(18, a).ids.includes("first"));
+});
+test("indoor and outdoor signals can move in opposite directions", () => {
+  let m = learn([
+    {
+      ids: [],
+      reason: "Cold",
+      zone: "Outside",
+      activity: "Office",
+      temp: 7,
+      worn: true,
+    },
+    {
+      ids: [],
+      reason: "Hot",
+      zone: "Indoors",
+      activity: "Office",
+      temp: 22,
+      worn: true,
+    },
+  ]);
+  assert(
+    offset(m, "Outside", "Office", 7) > offset(m, "Outside", "Office", 27),
+  );
+  assert(offset(m, "Indoors", "Office", 22) < 0);
+  assert(offset(m, "Outside", "Office", 7) > 0);
+});
+test("style and thermal learning stay separate", () => {
+  let e = {
+    reason: "Cold",
+    zone: "Outside",
+    activity: "Office",
+    temp: 7,
+    ids: [],
+    worn: true,
+  };
+  let liked = {
+    reason: "Like",
+    ids: [],
+    features: { Color: ["Blue"] },
+    worn: true,
+  };
+  assert.equal(learn([e, liked]).sensitivity, learn([e]).sensitivity);
+  assert(!learn([{ ...liked, reason: "Comfortable" }])["Color blue"]);
+  assert(
+    !learn([], [{ kind: "Planned", features: liked.features }])["Color blue"],
+  );
+  assert(
+    learn([], [{ kind: "Worn", date: day(), features: liked.features }])[
+      "Color blue"
+    ] > 0,
+  );
 });

@@ -73,6 +73,7 @@ export function migrate(o) {
     ) ||
     o.logs.some(
       (l) =>
+        Object.values(l.features || {}).some((a) => !Array.isArray(a)) ||
         !valid(l.id) ||
         !["Saved", "Worn", "Planned"].includes(l.kind) ||
         !/^\d{4}-\d{2}-\d{2}$/.test(l.date),
@@ -92,32 +93,113 @@ export function migrate(o) {
     throw Error("Invalid profile fields");
   return o;
 }
-export function learn(events) {
-  let m = Object.create(null);
-  for (const [j, e] of events.entries()) {
-    let w = (e.worn ? 1 : 0.38) * 0.97 ** (events.length - j - 1),
-      add = (k, v) => (m[k] = clamp((m[k] || 0) + v * w));
-    let t = e.reason === "Cold" ? 1 : e.reason === "Hot" ? -1 : 0;
-    if (t) {
-      if (e.item) add("heat " + e.item, -t * 0.42);
-      else {
-        add("sensitivity", t * 0.18);
-        add("comfort " + e.zone + " " + e.activity, t * 0.43);
+export const thermal = (e) => ["Hot", "Cold", "Comfortable"].includes(e.reason);
+const band = (t) =>
+  t == null
+    ? "unknown"
+    : t < 5
+      ? "cold"
+      : t < 16
+        ? "cool"
+        : t < 24
+          ? "mild"
+          : "warm";
+const trait = (field, value) =>
+  field + " " + String(value).trim().toLowerCase();
+const traits = ["Color", "Style", "Pattern", "Formality", "Fit"];
+export function describe(items) {
+  return Object.fromEntries(
+    traits.map((k) => [
+      k,
+      items
+        .map((i) => i[k === "Formality" ? "form" : k.toLowerCase()])
+        .filter((v) => v && v !== "Any"),
+    ]),
+  );
+}
+export function learn(events, logs = []) {
+  const m = Object.create(null);
+  function features(e, w, field) {
+    for (let [k, list] of Object.entries(e.features || {})) {
+      if (field && k !== field) continue;
+      for (let v of new Set(
+        list.filter((a) => a && a !== "Any").map((v) => trait(k, v)),
+      )) {
+        m[v] = clamp((m[v] || 0) + w, 1.5);
+        if (e.activity) {
+          let local = e.activity + " · " + v;
+          m[local] = clamp((m[local] || 0) + w * 0.55, 1);
+        }
       }
-    } else if (e.item) add("item " + e.item, e.reason === "Like" ? 1 : -1);
-    else if (e.reason === "Layers") add("layers", e.layers ? -1 : 1);
+    }
+  }
+  // A confirmed choice is weak evidence. Unselected looks provide no evidence.
+  let worn = logs
+    .filter((l) => l.kind === "Worn" && l.features)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 60);
+  worn.forEach((l, j) => features(l, 0.033 * 0.94 ** j));
+  let ages = [0, 0];
+  let weights = events.map(() => 0);
+  for (let j = events.length - 1; j >= 0; j--) {
+    let e = events[j];
+    weights[j] = (e.worn ? 1 : 0.38) * 0.965 ** ages[Number(thermal(e))]++;
+  }
+  for (let [j, e] of events.entries()) {
+    let w = weights[j],
+      add = (k, v, n = 4) => (m[k] = clamp((m[k] || 0) + v * w, n));
+    if (thermal(e)) {
+      let t = e.reason === "Cold" ? 1 : e.reason === "Hot" ? -1 : 0;
+      if (t && e.item) {
+        add("heat " + e.item, -t * 0.42, 2);
+        continue;
+      }
+      if (!t) {
+        // Reinforce a successful warmth level only in comparable conditions.
+        if (e.zone && Number.isFinite(e.residual))
+          add(
+            "ideal " + e.zone + " " + e.activity + " " + band(e.temp),
+            clamp(e.residual, 1) * 0.18,
+            1,
+          );
+        continue;
+      }
+      add("sensitivity", t * 0.09, 1.4);
+      add("zone " + e.zone, t * 0.18, 1.6);
+      add("comfort " + e.zone + " " + e.activity, t * 0.28, 2);
+      if (Number.isFinite(e.temp))
+        add(
+          "ideal " + e.zone + " " + e.activity + " " + band(e.temp),
+          t * 0.16,
+          1,
+        );
+      continue;
+    }
+    if (e.item) {
+      add("item " + e.item, e.reason === "Like" ? 1 : -1, 2);
+      if (traits.includes(e.reason)) features(e, -0.5 * w, e.reason);
+      continue;
+    }
+    if (e.reason === "Layers") add("layers", e.layers ? -1 : 1);
     else if (e.reason === "Variety") add("rotation", 1);
     else if (e.reason === "Occasion") add(e.activity + key(e.ids), -2);
     else {
-      let positive = ["Like", "Comfortable"].includes(e.reason);
+      let positive = e.reason === "Like";
       add("pair " + key(e.ids), positive ? 1 : -1.5);
-      for (let [field, values] of Object.entries(e.features || {}))
-        if (positive || e.reason === field)
-          for (let v of new Set(values.filter(Boolean)))
-            add(field + " " + v, positive ? 0.17 : -0.7);
+      if (positive) features(e, 0.18 * w);
+      else if (traits.includes(e.reason)) features(e, -0.55 * w, e.reason);
     }
   }
   return m;
+}
+export function offset(m, z, activity, t) {
+  return clamp(
+    (m.sensitivity || 0) +
+      (m["zone " + z] || 0) +
+      (m["comfort " + z + " " + activity] || 0) +
+      (m["ideal " + z + " " + activity + " " + band(t)] || 0),
+    3,
+  );
 }
 export function weather(h, date, c) {
   let rows = h?.time
@@ -148,7 +230,10 @@ export function weather(h, date, c) {
   };
 }
 export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
-  let m = learn(s.feedback),
+  let m = learn(
+      s.feedback,
+      s.logs.filter((l) => l.date <= date),
+    ),
     p = s.prefs,
     get = (k) => m[k] || 0,
     wear = s.logs.filter((l) => l.kind === "Worn" && l.date <= date),
@@ -192,8 +277,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       1,
       (25 - t) / 3.3 +
         (+p.bias || 0) +
-        get("sensitivity") +
-        get("comfort " + z + " " + c.activity) +
+        offset(m, z, c.activity, t) +
         (c.tune === "Warmer" ? 1.6 : c.tune === "Cooler" ? -1.6 : 0) -
         (z === "Outside" ? intensity : 0),
     );
@@ -221,11 +305,16 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     score.set(
       i,
       get("item " + i.id) +
-        get("Color " + i.color) +
-        get("Style " + i.style) +
-        get("Pattern " + i.pattern) +
-        get("Formality " + i.form) +
-        (p.style === i.style ? 0.55 : 0) -
+        clamp(
+          Object.entries(describe([i])).reduce((sum, [field, values]) => {
+            let k = trait(field, values[0]);
+            return (
+              sum + (values.length ? get(k) + get(c.activity + " · " + k) : 0)
+            );
+          }, 0),
+          1.6,
+        ) +
+        (p.style !== "Any" && p.style === i.style ? 0.65 : 0) -
         Math.abs(+i.form - (+c.form || 1)) * 0.8 -
         (recent.get(i.id) || 0) * (basic ? 0.28 : 1.4) -
         Math.min(2, range * 0.09) +
@@ -306,6 +395,8 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       (fav.has(k) ? 0.8 : 0) -
       3 * (recent.get(k) || 0) +
       layers * (get("layers") * 0.4 - (c.tune === "Minimal" ? 2 : 0.55));
+    // Avoid preference bonuses outweighing a major comfort miss.
+    v -= Math.max(0, err - 1.25) * 4;
     v -= wet ? !protect * 9 + !boots * (w.snow ? 8 : 4) : 0;
     if (w?.wind > 30 && !wind) v -= 2;
     if (!w) warnings.push("Weather unavailable");
