@@ -152,7 +152,6 @@ main {
 }
 nav {
   background: #fffffff5;
-  backdrop-filter: blur(15px);
   position: fixed;
   bottom: 0;
   left: 0;
@@ -313,7 +312,6 @@ dialog[open] {
 }
 dialog::backdrop {
   background: #21152d66;
-  backdrop-filter: blur(5px);
 }
 body:has(dialog[open]) {
   overflow: hidden;
@@ -936,7 +934,6 @@ button.sky .art {
     width: 430px;
     top: 10px;
     box-shadow: none;
-    backdrop-filter: none;
   }
   header {
     padding-top: 12px;
@@ -1120,7 +1117,7 @@ html {
   --tint: #eee8f6;
   --action: #392742;
   --actionText: #fff;
-  --rail: #ffffffef;
+  --rail: #ffffff;
   --gutter: #ede8ed;
   --app-width: min(100%, 520px);
   color-scheme: light;
@@ -1138,7 +1135,7 @@ html[data-theme="dark"] {
   --tint: #48355d;
   --action: #ddc1fa;
   --actionText: #251333;
-  --rail: #221d2bf5;
+  --rail: #221d2b;
   --gutter: #0e0c12;
 }
 html,
@@ -1158,12 +1155,19 @@ body {
   --accent: var(--tint);
   --line: var(--stroke);
   display: grid;
-  place-items: center;
+  place-items: start center;
+}
+@media (max-width: 520px) {
+  html, body {
+    background: var(--canvas);
+  }
 }
 #frame {
   width: var(--app-width);
+  /* Keep the header anchored when Safari changes its visible height. */
+  height: 100%;
   height: 100dvh;
-  max-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1178,7 +1182,7 @@ body {
   max-width: none;
 }
 #frame > header {
-  padding: calc(12px + env(safe-area-inset-top)) 16px 4px;
+  padding: 16px 16px 4px;
   background: var(--canvas);
   position: relative;
   z-index: 1;
@@ -1397,7 +1401,6 @@ dialog .row:first-child .plain {
 }
 dialog::backdrop {
   background: #160e2180;
-  backdrop-filter: blur(6px);
 }
 #preferences[open] {
   margin: auto;
@@ -1549,7 +1552,7 @@ dialog::backdrop {
     height: clamp(108px, calc(100dvh - 444px), 160px);
   }
   #frame > header {
-    padding-block: calc(5px + env(safe-area-inset-top)) 2px;
+    padding-block: 8px 2px;
   }
   #frame > main {
     padding-top: 0;
