@@ -1918,13 +1918,10 @@ function gallery() {
     ) +
     '</div><div id="selectionBar" class="row"><div id="bulk"></div>' +
     btn(
-      selecting ? "Cancel" : "Select",
+      "Cancel",
       () => {
-        selecting = !selecting;
+        selecting = false;
         selected = [];
-        $("#selectionBar > button").textContent = selecting
-          ? "Cancel"
-          : "Select";
         syncSelection();
       },
       "plain",
@@ -1934,6 +1931,7 @@ function gallery() {
 }
 function syncSelection() {
   const bulk = $("#bulk");
+  $("#selectionBar > button").hidden = !selecting;
   if (selecting) {
     if (!bulk.querySelector(".danger"))
       bulk.innerHTML = btn("Delete", () => deletePieces(selected), "danger");
@@ -1967,6 +1965,73 @@ function syncSelection() {
       );
     else button.removeAttribute("aria-pressed");
   }
+}
+function bindWardrobeHold() {
+  const grid = $("#gallery");
+  let hold, suppress;
+  function cancel() {
+    clearTimeout(hold?.timer);
+    hold = null;
+  }
+  function start(button) {
+    selecting = true;
+    selected = [button.dataset.piece];
+    syncSelection();
+  }
+  grid.onpointerdown = (e) => {
+    cancel();
+    suppress = null;
+    const button = e.target.closest("button[data-piece]");
+    if (!button || selecting || !e.isPrimary || e.button !== 0) return;
+    button.setPointerCapture(e.pointerId);
+    const top = main.scrollTop;
+    hold = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      timer: setTimeout(() => {
+        hold = null;
+        if (
+          !button.isConnected ||
+          main.scrollTop !== top ||
+          document.hidden ||
+          modal.open ||
+          prefs.open ||
+          selecting
+        )
+          return;
+        suppress = button;
+        start(button);
+      }, 450),
+    };
+  };
+  grid.onpointermove = (e) => {
+    if (
+      hold?.id === e.pointerId &&
+      Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10
+    )
+      cancel();
+  };
+  grid.onpointerup = grid.onpointercancel = grid.onlostpointercapture = cancel;
+  grid.oncontextmenu = (e) => e.preventDefault();
+  // Consume the release click so the first item stays checked.
+  grid.addEventListener(
+    "click",
+    (e) => {
+      if (suppress?.contains(e.target) && e.detail) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      suppress = null;
+    },
+    true,
+  );
+  grid.onkeydown = (e) => {
+    if (e.shiftKey && e.key === " " && !selecting && e.target.dataset.piece) {
+      e.preventDefault();
+      start(e.target);
+    }
+  };
 }
 function tiles() {
   let list = s.items.filter(
@@ -2752,6 +2817,7 @@ function render() {
   }
   if (tab === "Wardrobe") {
     tiles();
+    bindWardrobeHold();
     $("#search").oninput = (e) => {
       search = e.target.value;
       tiles();

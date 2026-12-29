@@ -2054,3 +2054,22 @@ dialog::backdrop {
   color: var(--ink);
   font-weight: 600;
 }
+
+/* Keep touch targets, captions and checkmarks stationary during selection. */
+@media (prefers-reduced-motion: no-preference) {
+  #gallery button[aria-pressed] .pic {
+    animation: wardrobeWiggle 155ms ease-in-out infinite alternate;
+    transform-origin: 50% 55%;
+  }
+  #gallery button[aria-pressed]:nth-child(even) .pic {
+    animation-delay: -150ms;
+  }
+  #gallery button[aria-pressed]:nth-child(3n) .pic {
+    animation-duration: 169ms;
+    animation-delay: -70ms;
+  }
+}
+@keyframes wardrobeWiggle {
+  from { transform: rotate(-0.85deg); }
+  to { transform: rotate(0.85deg); }
+}
