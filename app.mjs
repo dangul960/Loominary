@@ -73,8 +73,10 @@ function btn(label, fn, cls = "", title = "") {
 // Android vibrates from script. iOS has no vibration API, and only ticks when a
 // finger really toggles a native switch, so selection buttons get one on top.
 const buzz = () => navigator.vibrate?.(15);
+const needsSwitch = () =>
+  !navigator.vibrate && matchMedia("(pointer: coarse)").matches;
 const tappable = (button) =>
-  !navigator.vibrate && matchMedia("(pointer: coarse)").matches
+  needsSwitch()
     ? '<span class="tap">' +
       button +
       '<label aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>'
@@ -928,7 +930,11 @@ function card(r, c, w, undo) {
     names(r.ids) +
     "</div>" +
     (warning ? '<small class="warn">' + esc(warning) + "</small>" : "") +
-    '<span id="motion" aria-hidden="true"></span></article>' +
+    '<span id="motion" aria-hidden="true"></span>' +
+    (needsSwitch()
+      ? '<input class="drag" type="checkbox" switch tabindex="-1" aria-hidden="true">'
+      : "") +
+    "</article>" +
     '<div class="gestures">' +
     tappable(btn("← Too cold", () => swipe("Cold"), "plain")) +
     tappable(btn("↓ Not my style", () => swipe("Style"), "plain")) +
@@ -1067,6 +1073,38 @@ function bindDeck(deck) {
   let start = null,
     moved = false;
 
+  // iOS ticks when a finger drags a native switch across its middle. WebKit
+  // starts following the finger 200ms into a touch, so keep the invisible
+  // switch to one side of the finger and jump it to the other side to tick.
+  const knob = deck.querySelector("input.drag");
+  let on = false,
+    owed = false,
+    felt = null;
+  function follow(e, action) {
+    if (!knob) return;
+    if (action && action !== felt) owed = true;
+    felt = action;
+    if (owed && e.timeStamp - start.time > 220) {
+      on = !on;
+      owed = false;
+    }
+    knob.style.left =
+      e.clientX -
+      deck.getBoundingClientRect().left -
+      knob.offsetWidth / 2 +
+      (on ? -40 : 40) +
+      "px";
+  }
+  if (knob)
+    knob.onclick = (e) => {
+      // A plain tap goes through to the garment underneath.
+      if (!moved)
+        document
+          .elementsFromPoint(e.clientX, e.clientY)
+          .find((el) => el.matches("button[data-i]"))
+          ?.click();
+    };
+
   function resetDrag() {
     start = null;
     deck.style.transform = "";
@@ -1076,7 +1114,12 @@ function bindDeck(deck) {
   deck.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || inFlight) return;
     moved = false;
-    start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    start = { x: e.clientX, y: e.clientY, id: e.pointerId, time: e.timeStamp };
+    if (knob) {
+      on = owed = knob.checked = false;
+      felt = null;
+      knob.style.left = "0px";
+    }
   };
   deck.onpointermove = (e) => {
     if (!start || e.pointerId !== start.id) return;
@@ -1098,6 +1141,7 @@ function bindDeck(deck) {
       "px) rotate(" +
       x * 0.022 +
       "deg)";
+    follow(e, action);
   };
   deck.onpointercancel = resetDrag;
   deck.onpointerup = (e) => {
