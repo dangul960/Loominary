@@ -8,6 +8,7 @@ import {
   rank,
   learn,
   fitModel,
+  styleContext,
   direction,
   nearestCity,
   describe,
@@ -198,6 +199,8 @@ const context = (d = date) => ({
   code: 0,
   ...s.contexts[weekend(d)],
   ...s.contexts[d],
+  date: d,
+  hour: d === day() ? new Date().getHours() : undefined,
   ...(["Casual", "Formal"].includes(tune)
     ? { form: tune === "Casual" ? 1 : 3 }
     : {}),
@@ -705,20 +708,28 @@ function pic(i) {
 }
 const art =
   '<svg class="art" viewBox="0 0 460 170" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><circle cx="375" cy="65" r="43" fill="#fff4cc"/><path fill="#e6b4ae" d="M70 170Q150 150 230 102T370 100T480 70V170"/><path fill="#ae94b8" d="M70 170Q130 95 255 124T470 74V170"/><path fill="#806793" d="M100 170Q230 135 320 146T470 104V170"/><path fill="#533e68" d="M210 170Q360 151 460 130V170"/><path fill="none" stroke="#6d5075" stroke-width="2" d="M280 49q7-2 11 5q3-8 11-9M305 65q5-2 8 4q3-6 8-7"/></svg>';
+const sampleTemperature = (hour) =>
+  15 + 4 * Math.cos(((hour - 15) * Math.PI) / 12);
+const sampleRain = (hour) => (hour < 9 ? 10 : hour < 14 ? 5 : 0);
 function getWeather(d = date) {
   if (!demo && Date.now() - s.cache?.at > 21600000) return null;
-  return demo
-    ? {
-        low: 11,
-        high: 19,
-        cold: 13,
-        hot: 18,
-        rain: 10,
-        snow: 0,
-        wind: 12,
-        humidity: 58,
-      }
-    : weather(s.cache?.h, d, context(d));
+  if (!demo) return weather(s.cache?.h, d, context(d));
+  const hours = Array.from({ length: 24 }, (_, hour) => hour);
+  const temps = hours.map(sampleTemperature);
+  return weather(
+    {
+      time: hours.map(
+        (hour) => d + "T" + String(hour).padStart(2, "0") + ":00",
+      ),
+      temperature_2m: temps,
+      apparent_temperature: temps.map((t) => t - 1),
+      precipitation_probability: hours.map(sampleRain),
+      wind_speed_10m: hours.map(() => 12),
+      relative_humidity_2m: hours.map(() => 58),
+    },
+    d,
+    context(d),
+  );
 }
 function sky(w) {
   const stale = Date.now() - s.cache?.at > 3600000;
@@ -758,8 +769,8 @@ function hourlyChart() {
   const rows = demo
     ? Array.from({ length: 24 }, (_, hour) => ({
         hour,
-        t: 15 + 4 * Math.cos(((hour - 15) * Math.PI) / 12),
-        p: hour < 9 ? 10 : hour < 14 ? 5 : 0,
+        t: sampleTemperature(hour),
+        p: sampleRain(hour),
       }))
     : (h?.time || []).flatMap((stamp, i) =>
         stamp.slice(0, 10) === date
@@ -1342,6 +1353,28 @@ function requestLook() {
     "Find looks",
   );
 }
+function layerAdvice(plan, outer) {
+  if (!plan?.length || !outer.length) return "";
+  const changes = [];
+  let off = [];
+  for (const step of plan) {
+    const remove = step.off.filter((id) => !off.includes(id));
+    const putOn = off.filter((id) => !step.off.includes(id));
+    const time = (step.hour % 12 || 12) + (step.hour < 12 ? "am" : "pm");
+    if (remove.length)
+      changes.push(
+        time +
+          " · " +
+          (step === plan[0] ? "Pack " : "Take off ") +
+          names(remove),
+      );
+    if (putOn.length) changes.push(time + " · Put on " + names(putOn));
+    off = step.off;
+  }
+  return changes.length
+    ? "<h3>Layers through the day</h3><p>" + changes.join("<br>") + "</p>"
+    : "";
+}
 function explain(r, c, w) {
   let a = r.ids.map(item),
     m = learn(s.feedback, s.logs);
@@ -1366,17 +1399,9 @@ function explain(r, c, w) {
       esc(c.activity) +
       " · " +
       temp(c.room) +
-      " inside.</p><p>Estimated warmth is " +
-      r.total.toFixed(1) +
-      " on a relative scale." +
-      (r.base < r.total
-        ? " Removing " +
-          names(outer.map((i) => i.id)) +
-          " brings it to " +
-          r.base.toFixed(1) +
-          "."
-        : "") +
-      "</p><p>" +
+      " inside.</p>" +
+      layerAdvice(r.plan, outer) +
+      "<p>" +
       esc(r.warnings.join(". ")) +
       "</p><p>" +
       esc(
@@ -1386,9 +1411,7 @@ function explain(r, c, w) {
       ) +
       "</p>" +
       personalSummary(m, c, w) +
-      "<small>Ranked for comfort, weather protection, dress, color, recent wear and " +
-      Object.keys(m).length +
-      " learned weights. Warmth is an estimate.</small>",
+      "<small>Warmth and layer timing are estimates.</small>",
   );
 }
 function piece(id, ids) {
@@ -1421,6 +1444,7 @@ function piece(id, ids) {
         id: event,
         from: id,
         to: r.replacement,
+        kept: ids.filter((x) => x !== id),
         before: describe([i]),
         features: describe([item(r.replacement)]),
       });
@@ -1503,6 +1527,9 @@ async function deletePieces(ids) {
       x.feedback = x.feedback.filter(
         (e) => !e.ids.some((id) => removing.has(id)) && !removing.has(e.item),
       );
+      for (const event of x.feedback)
+        if (event.kept)
+          event.kept = event.kept.filter((id) => !removing.has(id));
       for (const list of [x.logs, x.views]) {
         for (const entry of list) {
           if (!entry.ids.some((id) => removing.has(id))) continue;
@@ -2026,6 +2053,8 @@ function log(ids, kind, suggested = false, d = date, prior) {
         date: d,
         ids,
         activity: context(d).activity,
+        hour: context(d).hour,
+        start: context(d).start,
         features: describe(ids.map(item)),
         climate: climate(d, ids),
         suggested,
@@ -2034,6 +2063,8 @@ function log(ids, kind, suggested = false, d = date, prior) {
       if (prior?.kind === "Worn" && kind === "Worn" && prior.date === d) {
         l.climate = prior.climate || l.climate;
         l.activity = prior.activity;
+        l.hour = prior.hour;
+        l.start = prior.start;
         if (key(ids) === key(prior.ids)) Object.assign(l, prior);
         else
           l.climate = {
@@ -2166,6 +2197,8 @@ function record(ids, reason, l, o = {}) {
     worn: !!l,
     log: l?.id,
     activity: l?.activity || context().activity,
+    hour: l ? l.hour : context().hour,
+    start: l ? l.start : context().start,
     reason,
     features: o.item
       ? describe([item(o.item)])
@@ -2247,7 +2280,11 @@ function personalSummary(m, c, w) {
     inside = offset(m, "Indoors", c.activity, +c.room);
   let direction = (v) =>
     Math.abs(v) < 0.1 ? "balanced" : v > 0 ? "warmer" : "cooler";
+  const profile = styleContext(c),
+    prefix = profile + " · ";
   let traits = Object.entries(m)
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([key, value]) => [key.slice(prefix.length), value])
     .filter(
       ([k, v]) => /^(Style|Color|Fit|Pattern) /.test(k) && Math.abs(v) > 0.15,
     )
@@ -2263,7 +2300,7 @@ function personalSummary(m, c, w) {
     return '<section class="panel"><h3>Your preferences</h3><p>Swipe on a suggestion or mark an outfit worn to start personalizing your picks.</p></section>';
   return (
     '<section class="panel"><h3>Your preferences</h3><p>' +
-    esc(c.activity) +
+    esc(profile) +
     " · " +
     direction(outside) +
     " outside, " +
@@ -2816,6 +2853,7 @@ async function start() {
     r.onerror = () => no(r.error);
   });
   await load(false);
+  let lastHour = new Date().getHours();
   function rollover() {
     if (
       document.hidden ||
@@ -2823,9 +2861,14 @@ async function start() {
       prefs.open ||
       inFlight ||
       busy ||
-      date === day()
+      (date === day() && lastHour === new Date().getHours())
     )
       return;
+    lastHour = new Date().getHours();
+    if (date === day()) {
+      if (tab === "Today" || tab === "Insights") render();
+      return;
+    }
     date = day();
     reset();
     render();

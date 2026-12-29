@@ -103,6 +103,11 @@ export function migrate(o) {
     o.feedback.some(
       (e) =>
         !valid(e.id) ||
+        (e.kept != null &&
+          (!Array.isArray(e.kept) ||
+            e.kept.length > types.length ||
+            new Set(e.kept).size !== e.kept.length ||
+            e.kept.some((id) => !itemIds.has(id) || e.ids.includes(id)))) ||
         (e.coreIds && !Array.isArray(e.coreIds)) ||
         (e.reason === "Swap" &&
           (!e.ids.includes(e.from) ||
@@ -184,19 +189,49 @@ export function describe(items) {
     ]),
   );
 }
+// Specific occasions take priority over the time and calendar defaults.
+export function styleContext({ activity = "Everyday", date, hour, start }) {
+  if (activity === "Office") return "Work";
+  if (activity === "Dinner") return "Evening";
+  if (activity !== "Everyday") return activity;
+  if (Math.max(hour ?? 0, +start || 0) >= 18) return "Evening";
+  return [0, 6].includes(new Date(date + "T12:00").getDay())
+    ? "Weekend"
+    : "Weekday";
+}
+function combinations(ids, visit) {
+  for (let i = 0; i < ids.length; i++)
+    for (let j = 0; j < i; j++) visit(ids[i], ids[j]);
+}
+const matchKey = (a, b) => "match " + (a < b ? a + "|" + b : b + "|" + a);
 export function learn(events, logs = []) {
   const m = Object.create(null);
+  let scope, localScale;
+  const wearAge = new Map(),
+    feedbackAge = new Map();
+  function selectContext(e, ages, decay, overall) {
+    scope = styleContext(e);
+    // Local memories age only as the user makes new choices in that context.
+    // Undo replays the same evidence and restores both sets of weights.
+    const age = ages.get(scope) || 0;
+    ages.set(scope, age + 1);
+    localScale = decay ** age / overall;
+  }
+  function preference(k, value, limit) {
+    const local = scope + " · " + k;
+    m[k] = clamp((m[k] || 0) + value, limit);
+    m[local] = clamp((m[local] || 0) + value * localScale, limit);
+  }
+  function associate(e, amount) {
+    combinations(e.ids, (a, b) => preference(matchKey(a, b), amount, 1.25));
+  }
   function features(e, w, field) {
     for (let [k, list] of Object.entries(e.features || {})) {
       if (field && k !== field) continue;
       for (let v of new Set(
         list.filter((a) => a && a !== "Any").map((v) => trait(k, v)),
       )) {
-        m[v] = clamp((m[v] || 0) + w, 1.5);
-        if (e.activity) {
-          let local = e.activity + " · " + v;
-          m[local] = clamp((m[local] || 0) + w * 0.55, 1);
-        }
+        preference(v, w, 1.5);
       }
     }
   }
@@ -212,30 +247,37 @@ export function learn(events, logs = []) {
     .slice(0, 60);
   worn.forEach((l, j) => {
     const w = 0.94 ** j;
+    selectContext(l, wearAge, 0.94, w);
     features(l, 0.033 * w);
     if (!l.ids?.length) return;
-    for (const id of l.ids) {
-      const k = "wore " + id;
-      m[k] = clamp((m[k] || 0) + 0.14 * w, 0.8);
-      const local = l.activity + " · " + k;
-      m[local] = clamp((m[local] || 0) + 0.08 * w, 0.4);
-    }
-    const pair = "repeat " + key(l.ids);
-    m[pair] = clamp((m[pair] || 0) + 0.19 * w, 0.65);
+    for (const id of l.ids) preference("wore " + id, 0.14 * w, 0.8);
+    associate(l, 0.23 * w);
+    preference("repeat " + key(l.ids), 0.19 * w, 0.65);
   });
   let ages = [0, 0];
   let weights = events.map(() => 0);
+  const localWeights = [];
   for (let j = events.length - 1; j >= 0; j--) {
     let e = events[j];
-    weights[j] = (e.worn ? 1 : 0.38) * 0.965 ** ages[Number(thermal(e))]++;
+    const decay = 0.965 ** Math.min(1000, ages[Number(thermal(e))]++);
+    weights[j] = (e.worn ? 1 : 0.38) * decay;
+    if (!thermal(e)) {
+      selectContext(e, feedbackAge, 0.965, decay);
+      localWeights[j] = { scope, localScale };
+    }
   }
   for (let [j, e] of events.entries()) {
     let w = weights[j],
       add = (k, v, n = 4) => (m[k] = clamp((m[k] || 0) + v * w, n));
+    if (localWeights[j]) ({ scope, localScale } = localWeights[j]);
     if (e.reason === "Swap") {
       // A deliberate choice between two pieces is more informative than browsing.
-      add("item " + e.from, -0.8, 1.5);
-      add("item " + e.to, 0.8, 1.5);
+      preference("item " + e.from, -0.6 * w, 1.5);
+      preference("item " + e.to, 0.6 * w, 1.5);
+      for (const id of e.kept || []) {
+        preference(matchKey(id, e.from), -1.1 * w, 1.25);
+        preference(matchKey(id, e.to), 1.1 * w, 1.25);
+      }
       features({ ...e, features: e.before }, -0.22 * w);
       features(e, 0.22 * w);
       continue;
@@ -268,14 +310,15 @@ export function learn(events, logs = []) {
       continue;
     }
     if ((e.swipe || e.worn) && !e.item && e.reason === "Style") {
-      add("pair " + key(e.ids), -3);
+      preference("pair " + key(e.ids), -3 * w, 4);
+      associate(e, -0.55 * w);
       // A whole look is stronger evidence than any individual attribute.
-      for (let id of e.coreIds || []) add("item " + id, -0.52, 1.5);
+      for (let id of e.coreIds || []) preference("item " + id, -0.52 * w, 1.5);
       features(e, -0.48 * w);
       continue;
     }
     if (e.item) {
-      add("item " + e.item, e.reason === "Like" ? 1 : -1, 2);
+      preference("item " + e.item, (e.reason === "Like" ? 1 : -1) * w, 2);
       if (traits.includes(e.reason)) features(e, -0.5 * w, e.reason);
       continue;
     }
@@ -284,7 +327,12 @@ export function learn(events, logs = []) {
     else if (e.reason === "Occasion") add(e.activity + key(e.ids), -2);
     else {
       let positive = e.reason === "Like";
-      add("pair " + key(e.ids), positive ? 1 : -1.5);
+      preference("pair " + key(e.ids), (positive ? 1 : -1.5) * w, 4);
+      if (
+        positive ||
+        ["Dislike", "Style", "Color", "Fit", "Pattern"].includes(e.reason)
+      )
+        associate(e, (positive ? 0.85 : -0.55) * w);
       if (positive) features(e, 0.18 * w);
       else if (traits.includes(e.reason)) features(e, -0.55 * w, e.reason);
     }
@@ -306,10 +354,10 @@ export function weather(h, date, c) {
     .map((t, i) => (t.startsWith(date) ? i : -1))
     .filter((i) => i >= 0);
   if (!rows?.length) return null;
+  const start = Math.max(+c.start, c.hour ?? 0);
+  const end = c.hour >= +c.end ? Math.min(23, c.hour + 3) : +c.end;
   let use = rows.filter(
-    (i) =>
-      +h.time[i].slice(11, 13) >= +c.start &&
-      +h.time[i].slice(11, 13) <= +c.end,
+    (i) => +h.time[i].slice(11, 13) >= start && +h.time[i].slice(11, 13) <= end,
   );
   if (!use.length) return null;
   const vals = (k, a = use) => a.map((i) => h[k]?.[i]).filter(Number.isFinite);
@@ -318,6 +366,14 @@ export function weather(h, date, c) {
   if (!temps.length || !f.length) return null;
   const humidity = vals("relative_humidity_2m");
   return {
+    hours: use
+      .filter((i) => Number.isFinite(h.apparent_temperature[i]))
+      .map((i) => ({
+        hour: +h.time[i].slice(11, 13),
+        temp: h.apparent_temperature[i],
+        wet: h.precipitation_probability?.[i] >= 45 || h.snowfall?.[i] > 0,
+        wind: h.wind_speed_10m?.[i] > 30,
+      })),
     low: Math.min(...temps),
     high: Math.max(...temps),
     cold: Math.min(...f),
@@ -424,6 +480,8 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       ),
     p = s.prefs,
     get = (k) => m[k] || 0,
+    profile = styleContext({ ...c, date }),
+    preference = (k) => 0.3 * get(k) + 0.95 * get(profile + " · " + k),
     wear = s.logs.filter((l) => l.kind === "Worn" && l.date <= date),
     fav = new Set(
       s.logs.filter((l) => l.kind === "Saved").map((l) => key(l.ids)),
@@ -509,21 +567,18 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
             : 0;
     score.set(
       i,
-      get("item " + i.id) +
-        get("wore " + i.id) +
-        get(c.activity + " · wore " + i.id) +
+      preference("item " + i.id) +
+        preference("wore " + i.id) +
         clamp(
           Object.entries(describe([i])).reduce((sum, [field, values]) => {
             let k = trait(field, values[0]);
-            return (
-              sum + (values.length ? get(k) + get(c.activity + " · " + k) : 0)
-            );
+            return sum + (values.length ? preference(k) : 0);
           }, 0),
           1.6,
         ) +
         (p.style !== "Any" && p.style === i.style ? 0.65 : 0) +
         (c.activity === "Exercise" && i.style === "Sport" ? 1.6 : 0) -
-        Math.abs(+i.form - preferredForm) * (basic ? 0.35 : 0.8) -
+        Math.abs(+i.form - preferredForm) * (basic ? 0.2 : 0.8) -
         (recent.get(i.id) || 0) * (basic ? 0.28 : 1.4) -
         Math.min(2, range * 0.09) +
         (!rotation || previouslyWorn.has(i.id) ? 0 : 0.14),
@@ -540,6 +595,46 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   const removable = (i) =>
     ["Midlayer", "Coat", "Scarf", "Gloves", "Hat"].includes(i.type) &&
     c.carry !== "No";
+  // Keep base pieces on. Remove outerwear before a midlayer and retain
+  // protection during wet or windy hours. Use actual garment warmth steps.
+  const hours = (w?.hours || []).map((h) => ({
+    ...h,
+    target: target(h.temp, "Outside"),
+  }));
+  function layerFit(a, base, details = false) {
+    const layers = a
+      .filter(removable)
+      .sort(
+        (a, b) => Number(a.type === "Midlayer") - Number(b.type === "Midlayer"),
+      );
+    let error = 0,
+      plan = [];
+    const total = base + layers.reduce((sum, i) => sum + heat(i), 0);
+    for (const h of hours) {
+      let warmth = total,
+        removed = details ? [] : null;
+      let best = Math.abs(warmth - h.target),
+        take = 0;
+      for (let j = 0; j < layers.length; j++) {
+        const i = layers[j];
+        if (
+          ((h.wet && i.water === "Yes") || (h.wind && i.wind === "Yes")) &&
+          ["Coat", "Midlayer"].includes(i.type)
+        )
+          continue;
+        warmth -= heat(i);
+        if (details) removed.push(i.id);
+        const diff = Math.abs(warmth - h.target);
+        if (diff < best) {
+          best = diff;
+          if (details) take = removed.length;
+        }
+      }
+      error += best;
+      if (details) plan.push({ hour: h.hour, off: removed.slice(0, take) });
+    }
+    return { error: error / hours.length, plan };
+  }
   function evaluate(a) {
     let total = 0,
       base = 0,
@@ -566,10 +661,23 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       if (["Coat", "Midlayer", "Hat", "Gloves", "Scarf"].includes(i.type))
         layers++;
     }
-    let err =
-      (1 - inside) *
-        (0.64 * Math.abs(total - cold) +
-          0.36 * Math.abs(Math.max(base, Math.min(total, hot)) - hot)) +
+    let affinity = 0;
+    combinations(a, (i, j) => {
+      affinity += preference(matchKey(i.id, j.id));
+    });
+    v += clamp(affinity / Math.max(1, a.length - 1), 1.5);
+    const endpoints =
+      0.64 * Math.abs(total - cold) +
+      0.36 * Math.abs(Math.max(base, Math.min(total, hot)) - hot);
+    // Reward comfort over the full outing without losing protection for a brief cold spell.
+    const outdoor =
+      hours.length > 1
+        ? 0.37 * endpoints +
+          0.63 * layerFit(a, base).error +
+          0.55 * Math.max(0, cold - total - 1)
+        : endpoints;
+    const err =
+      (1 - inside) * outdoor +
       inside * Math.abs(Math.max(base, Math.min(total, room)) - room);
     let warnings = [];
     if (wet && !a.some((i) => i.type === "Shoes"))
@@ -596,8 +704,8 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       (Math.max(...forms) - Math.min(...forms)) * 0.65;
     v +=
       harmony(colors) +
-      get("repeat " + k) +
-      get("pair " + k) +
+      preference("repeat " + k) +
+      preference("pair " + k) +
       get(c.activity + k) -
       3 * (recent.get(k) || 0) +
       layers * (get("layers") * 0.4 - (c.tune === "Minimal" ? 2 : 0.55));
@@ -620,11 +728,20 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       ),
     };
   }
+  function withPlan(r) {
+    if (hours.length > 1 && r.total > r.base)
+      r.plan = layerFit(
+        r.ids.map((id) => active.find((i) => i.id === id)),
+        r.base,
+        true,
+      ).plan;
+    return r;
+  }
   // Explicit replacements keep every other slot, including optional layers.
   if (c.exact) {
     const fixed = c.exact.map((id) => active.find((i) => i.id === id));
     if (!fixed.length || fixed.some((i) => !i)) return [];
-    if (!c.swap) return [evaluate(fixed)];
+    if (!c.swap) return [withPlan(evaluate(fixed))];
     const old = fixed.find((i) => i.id === c.swap);
     if (!old) return [];
     return group(old.type)
@@ -795,7 +912,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     for (const r of list) {
       if (
         fav.has(r.k) &&
-        get("pair " + r.k) >= -0.1 &&
+        get(profile + " · pair " + r.k) >= -0.1 &&
         r.warnings.every((w) => best.warnings.includes(w))
       )
         r.v += 3;
@@ -805,7 +922,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   let out = [];
   while (list.length && out.length < 3) {
     let x = list.shift();
-    out.push(x);
+    out.push(withPlan(x));
     list = list.filter(
       (r) =>
         r.core !== x.core ||

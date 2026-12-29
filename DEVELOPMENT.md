@@ -12,7 +12,7 @@ IndexedDB stores schema 2 snapshots with revision checks and atomic replacement.
 
 engine.mjs filters unavailable and restricted pieces, then searches combinations with a bounded beam. Warmth targets use apparent temperature, activity, exposure, removable layers and indoor conditions. Rain and wind resistance are scored separately. Colors and fits are heuristics. Learning replays decaying bounded signals with stronger weight for wear reports. Undo a swipe on Today or remove a wear record and its associated feedback from Outfits. Explicit style rejections outweigh the saved outfit bonus. Names provide initial style and formality estimates. Edit a piece to override them. Occasion and dress code inform ranking.
 
-Run `node --test test.mjs`. 31 tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
+Run `node --test test.mjs`. 38 tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
 
 ## Limits
 
@@ -48,3 +48,11 @@ Tapping a piece on Today shows same-category alternatives scored with the rest o
 The classifier combines 400 silhouette and brightness values with 200 local edge features. Its two hidden layers have 72 and 36 units. Weights use signed 8-bit integers with per-output scales and floating-point biases. Uncertain bright objects get a second pass reflected horizontally at lower brightness. The classifier download shrank from 141,464 to 47,100 bytes. The segmentation model is unchanged.
 
 On 10,000 Fashion-MNIST test images, the JavaScript classifier improved ten-label accuracy from 86.84% to 88.64% and six-category accuracy from 92.86% to 93.72%. Inputs used a foreground bounding box, proportional resizing to 20×20, and a brightness threshold of 15. This benchmark excludes segmentation and does not establish camera accuracy.
+
+### Pairings, routines and hourly layers
+
+Wears, likes, style rejections and piece swaps update bounded scores for individual pairs. A swap compares each alternative with the pieces retained. Temperature feedback remains separate. Existing swaps without retained pieces still teach individual preferences. Undo and reset replay the remaining evidence.
+
+Office uses Work preferences. Dinner and everyday outings starting at or after 6 pm use Evening. Earlier everyday outings use Weekend on Saturday and Sunday or Weekday otherwise. Other explicit occasions retain their own profiles. Feedback follows the original wear time when available. Older records fall back to date and occasion. The device clock determines the current hour. Insights shows the active profile.
+
+Hourly scoring uses remaining apparent temperatures during the routine and considers removable garments in discrete steps. After the scheduled return it considers the current hour and up to three more hours today. The outfit explanation shows layer changes and retains protective shells when needed. No additional network calls or remote storage are required.

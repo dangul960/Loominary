@@ -522,3 +522,136 @@ test("trouser silhouette survives quantization and repeated inference", () => {
   assert(p[1] > 0.9);
   assert.deepEqual(predictGarment(model, pixels), p);
 });
+import { styleContext } from "./engine.mjs";
+test("office overrides weekend, dinner and evening use the evening profile", () => {
+  const date = "2026-12-26";
+  assert.equal(styleContext({ date, activity: "Office", hour: 19 }), "Work");
+  assert.equal(styleContext({ date, hour: 12 }), "Weekend");
+  assert.equal(styleContext({ date, hour: 18 }), "Evening");
+  assert.equal(styleContext({ date, activity: "Dinner", hour: 16 }), "Evening");
+  assert.equal(styleContext({ date: "2026-12-28", hour: 11 }), "Weekday");
+});
+test("identical wardrobe learns different picks for office, weekend and evening", () => {
+  const state = fresh();
+  const date = "2026-12-26";
+  state.items = ["a", "b", "c"].map((id) => g(id, "Dress", 2));
+  const scenes = [
+    { activity: "Office", hour: 10 },
+    { activity: "Everyday", hour: 10 },
+    { activity: "Everyday", hour: 19 },
+  ];
+  state.feedback = scenes.map((scene, i) => ({
+    ...scene,
+    date,
+    reason: "Like",
+    ids: [state.items[i].id],
+  }));
+  state.model = fitModel(state);
+  for (let [i, scene] of scenes.entries())
+    assert.deepEqual(
+      rank(state, { ...c, ...scene }, wx(18), [], [], [], date)[0].ids,
+      [state.items[i].id],
+    );
+});
+test("a favorite pairing transfers to a new outfit when the shoes change", () => {
+  const state = fresh();
+  state.items = [
+    g("a", "Top", 1),
+    g("b", "Top", 1),
+    g("p", "Bottom", 1),
+    g("shoes", "Shoes", 0.3),
+  ];
+  state.logs = [
+    {
+      kind: "Worn",
+      date: day(-8),
+      activity: "Office",
+      ids: ["b", "p"],
+      features: {},
+    },
+    {
+      kind: "Worn",
+      date: day(-8),
+      activity: "Office",
+      ids: ["a"],
+      features: {},
+    },
+  ];
+  const m = fitModel(state).weights;
+  assert(m["match b|p"] > 0);
+  assert.deepEqual(best(18, state).ids, ["b", "p", "shoes"]);
+  assert(!learn([], [])["match b|p"]);
+});
+test("swaps learn both combinations and do not associate the two alternatives", () => {
+  const e = {
+    ids: ["x", "y"],
+    kept: ["z"],
+    reason: "Swap",
+    activity: "Office",
+    from: "x",
+    to: "y",
+  };
+  const m = learn([e]);
+  assert(m["match x|z"] < 0 && m["match y|z"] > 0 && !m["match x|y"]);
+  assert(!learn([{ ...e, kept: undefined }])["match x|z"]);
+  assert(!learn([{ ...e, reason: "Cold" }])["match x|z"]);
+  assert.equal(
+    learn([
+      e,
+      ...Array(100).fill({ activity: "Dinner", ids: ["x"], reason: "Like" }),
+    ])["Work · match y|z"],
+    m["Work · match y|z"],
+  );
+});
+test("hourly scoring distinguishes days with identical extremes", () => {
+  const state = fresh();
+  state.items = [
+    g("dress", "Dress", 2),
+    g("mid", "Midlayer", 1.4),
+    g("coat", "Coat", 3),
+  ];
+  const look = (t) =>
+    rank(state, c, {
+      cold: 8,
+      hot: 19,
+      hours: [8, t, t, t, t, t, t, 19].map((temp, hour) => ({ temp, hour })),
+    })[0];
+  assert(!look(8).ids.includes("mid"));
+  assert(look(14).ids.includes("mid"));
+  assert.deepEqual(look(14).plan[2].off, ["coat"]);
+});
+test("layer changes preserve protection, respect carrying and allow cooling evenings", () => {
+  const exact = ["tee", "pants", "shell"],
+    w = {
+      cold: 10,
+      hot: 23,
+      hours: [10, 23, 23, 10].map((temp, hour) => ({
+        hour,
+        temp,
+        wet: hour === 2,
+      })),
+    };
+  const r = rank(s, { ...c, exact }, w)[0];
+  assert.deepEqual(
+    r.plan.map((x) => x.off),
+    [[], ["shell"], [], []],
+  );
+  assert(!rank(s, { ...c, exact, carry: "No" }, w)[0].plan);
+});
+test("past and missing forecast hours do not drive afternoon layers", () => {
+  const h = {
+    time: [8, 13, 14, 15, 19, 20].map(
+      (n) => day() + "T" + String(n).padStart(2, "0") + ":00",
+    ),
+    apparent_temperature: [1, 15, null, 21, 8, 6],
+    temperature_2m: [2, 16, 15, 22, 9, 7],
+  };
+  const window = { start: 8, end: 18, hour: 13 };
+  const w = weather(h, day(), window);
+  assert.equal(w.cold, 15);
+  assert.deepEqual(
+    w.hours.map((x) => x.hour),
+    [13, 15],
+  );
+  assert.equal(weather(h, day(), { ...window, hour: 19 }).cold, 6);
+});
