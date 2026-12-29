@@ -338,9 +338,17 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   }
   for (let i of active) {
     let basic = !["Top", "Bottom", "Dress"].includes(i.type);
-    let range = w
-      ? Math.max(0, +i.min - w.hot || 0, w.cold - (+i.max || 60))
-      : 0;
+    // Legacy pieces retain their limits until the owner chooses a mode.
+    const outsideTemp = w ? (w.cold + w.hot) / 2 : null;
+    const range =
+      i.weatherMode === "any"
+        ? 0
+        : i.weatherMode === "specific" && w
+          ? Math.max(0, Math.abs(outsideTemp - i.season * 0.32) - 4) *
+            (1 - inside)
+          : w
+            ? Math.max(0, +i.min - w.hot || 0, w.cold - (+i.max || 60))
+            : 0;
     score.set(
       i,
       get("item " + i.id) +

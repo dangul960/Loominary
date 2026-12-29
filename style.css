@@ -1117,7 +1117,6 @@ html {
   --tint: #eee8f6;
   --action: #392742;
   --actionText: #fff;
-  --rail: #ffffff;
   --gutter: #ede8ed;
   --app-width: min(100%, 520px);
   color-scheme: light;
@@ -1135,7 +1134,6 @@ html[data-theme="dark"] {
   --tint: #48355d;
   --action: #ddc1fa;
   --actionText: #251333;
-  --rail: #221d2b;
   --gutter: #0e0c12;
 }
 html,
@@ -1205,9 +1203,10 @@ body {
 #frame > nav {
   position: static;
   transform: none;
-  padding: 5px 8px max(5px, env(safe-area-inset-bottom));
-  background: var(--rail);
-  box-shadow: 0 -5px 24px #30103e05;
+  padding: 4px 8px calc(14px + env(safe-area-inset-bottom));
+  background: transparent;
+  border: 0;
+  box-shadow: none;
   flex: none;
 }
 #frame nav button {
@@ -1735,8 +1734,12 @@ summary {
   margin: 0;
 }
 .resistance input[type="checkbox"] {
-  appearance: auto;
-  accent-color: var(--active);
+  appearance: none;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--sub);
+  border-radius: 7px;
+  background: transparent;
   width: 21px;
   height: 21px;
   min-height: 0;
@@ -1783,4 +1786,109 @@ html[data-theme="dark"] .hourly {
 .hourly output {
   font-size: 14px;
   font-weight: 600;
+}
+#frame nav button {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+.resistance input[type="checkbox"]:checked {
+  background: var(--active);
+  border-color: var(--active);
+}
+.resistance input[type="checkbox"]:checked::after {
+  content: "";
+  width: 5px;
+  height: 10px;
+  border: solid var(--canvas);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.weatherChoice {
+  border: 0;
+  min-width: 0;
+  margin: 16px 0 12px;
+  padding: 0;
+}
+.weatherChoice legend {
+  font-size: 13px;
+  margin-bottom: 7px;
+}
+.weatherChoice > div:first-of-type {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.weatherChoice label {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+.weatherChoice input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.weatherChoice label span {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--stroke);
+  border-radius: 15px;
+  min-height: 46px;
+  text-align: center;
+  font-size: 13px;
+}
+.weatherChoice input:checked + span {
+  color: var(--active);
+  background: var(--tint);
+  border-color: var(--active);
+  font-weight: 600;
+}
+.weatherChoice input:focus-visible + span {
+  outline: 2px solid var(--active);
+}
+#seasonScale {
+  margin-top: 12px;
+  padding: 10px 14px 0;
+  background: var(--field);
+  border-radius: 16px;
+  font-size: 12px;
+}
+#seasonScale output {
+  color: var(--active);
+  font-weight: 600;
+}
+#seasonScale input {
+  appearance: none;
+  width: 100%;
+  height: 42px;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: linear-gradient(90deg, #74b6e8, #bb9cde, #f59b79) center/100% 6px
+    no-repeat;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+#seasonScale input::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  background: var(--active);
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #26133655;
+}
+#seasonScale input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  background: var(--active);
+  border: 3px solid var(--surface);
+  border-radius: 50%;
 }

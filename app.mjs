@@ -1408,22 +1408,27 @@ function edit(i = { type: "" }, queue = []) {
       '<canvas aria-label="Brush over the cutout" id="brush"></canvas><button type="button" id="resetCut">Reset cutout</button></details>' +
       input("Name (optional)", "name", i.name, "text", 'maxlength="100"') +
       sel("Category", "type", i.type, [["", "Choose category"], ...types]) +
-      "<details><summary>Color & temperature</summary>" +
+      '<fieldset class="weatherChoice"><legend>When do you wear it?</legend><div>' +
+      [
+        ["any", "Any weather"],
+        ["specific", "By temperature"],
+      ]
+        .map(
+          ([value, title]) =>
+            '<label><input type="radio" required name="weatherMode" value="' +
+            value +
+            '" ' +
+            (i.weatherMode === value ? "checked" : "") +
+            "><span>" +
+            title +
+            "</span></label>",
+        )
+        .join("") +
+      '</div><div id="seasonScale" hidden><div class="row"><span>Cold</span><output></output><span>Hot</span></div><input aria-label="Preferred weather" type="range" name="season" min="0" max="100" step="1" value="' +
+      (i.season ?? 50) +
+      '"></div></fieldset>' +
+      "<details><summary>Color</summary>" +
       input("Color", "color", i.color) +
-      fields(
-        input(
-          "Min °" + s.prefs.unit,
-          "min",
-          i.min !== "" && i.min != null ? f(i.min) : "",
-          "number",
-        ),
-        input(
-          "Max °" + s.prefs.unit,
-          "max",
-          i.max !== "" && i.max != null ? f(i.max) : "",
-          "number",
-        ),
-      ) +
       "</details>" +
       '<div class="resistance">' +
       [
@@ -1459,7 +1464,9 @@ function edit(i = { type: "" }, queue = []) {
         throw Error("Wait for a valid cutout or discard this photo.");
       if (!o.type) throw Error("Choose a garment category.");
       o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
-      if (o.min && o.max && +o.min > +o.max) throw Error("Invalid range");
+      const specific = o.weatherMode === "specific";
+      const base = heats[types.indexOf(o.type)];
+      const warmth = specific ? (50 - Number(o.season)) / 50 : 0;
       if (
         s.items.some(
           (a) =>
@@ -1483,9 +1490,10 @@ function edit(i = { type: "" }, queue = []) {
         wind: o.wind || "No",
         status: "Ready",
         form: i.form || "1",
-        heat: i.type === o.type ? i.heat : heats[types.indexOf(o.type)],
-        min: cel(o.min),
-        max: cel(o.max),
+        season: specific ? Number(o.season) : null,
+        heat: Math.max(0, base + warmth * Math.max(0.35, base * 0.95)),
+        min: "",
+        max: "",
       };
       reset();
       await save((x) => {
@@ -1499,6 +1507,20 @@ function edit(i = { type: "" }, queue = []) {
   );
   const form = modal.querySelector("form"),
     el = form.elements;
+  const scale = $("#seasonScale");
+  function showScale() {
+    scale.hidden = el.weatherMode.value !== "specific";
+    const text = ["Cold", "Cool", "Mild", "Warm", "Hot"][
+      Math.round(+el.season.value / 25)
+    ];
+    scale.querySelector("output").textContent = text;
+    el.season.setAttribute("aria-valuetext", text);
+  }
+  form
+    .querySelectorAll('[name="weatherMode"]')
+    .forEach((r) => (r.onchange = showScale));
+  el.season.oninput = showScale;
+  showScale();
   const preview = form.querySelector("#preview"),
     status = form.querySelector("#cutStatus"),
     refine = form.querySelector("#refine"),
