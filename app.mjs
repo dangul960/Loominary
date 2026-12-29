@@ -70,20 +70,7 @@ function btn(label, fn, cls = "", title = "") {
     "</button>"
   );
 }
-// Android vibrates from script. iOS has no vibration API, and only ticks when a
-// finger really toggles a native switch, so selection buttons get one on top.
-const buzz = () => navigator.vibrate?.(15);
-const needsSwitch = () =>
-  !navigator.vibrate && matchMedia("(pointer: coarse)").matches;
-const tappable = (button) =>
-  needsSwitch()
-    ? '<span class="tap">' +
-      button +
-      '<label aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label></span>'
-    : button;
 document.onclick = async (e) => {
-  if (e.target.matches(".tap input"))
-    return e.target.closest(".tap").querySelector("button").click();
   let b = e.target.closest("button[data-i]");
   if (b && !b.disabled) {
     b.disabled = true;
@@ -185,7 +172,6 @@ let db,
   busy = false,
   search = "",
   filter = "All",
-  status = "All",
   selecting = false,
   selected = [],
   section = "All",
@@ -332,11 +318,12 @@ async function load(mode) {
   lastFix = 0;
   request++;
   s = migrate((await read()) || (demo ? sample() : fresh()));
+  s.items.forEach((i) => (i.status = "Ready"));
   s.model = fitModel(s);
   reset();
   date = day();
   search = "";
-  filter = status = section = "All";
+  filter = section = "All";
   go("Today");
   refresh();
 }
@@ -786,7 +773,8 @@ function today() {
       '<section class="panel empty"><div class="examples">' +
       [1, 4, 7].map((tile) => pic({ tile })).join("") +
       "</div><h2>Start with one outfit</h2><p>Add a top and bottom or a dress to get your first suggestion.</p>" +
-      btn(icon("plus") + "Add clothes", () => edit(), "primary wide") +
+      btn(icon("plus") + "Add clothes", () => edit(), "wide addPiece") +
+      btn("Explore sample wardrobe", () => load(true), "plain wide") +
       "</section>"
     );
   const chosen =
@@ -827,15 +815,10 @@ function today() {
             "primary wide",
           )
         : date === day()
-          ? tappable(
-              btn(
-                "Wear this",
-                () => {
-                  buzz();
-                  return log(chosen.ids, "Worn", false, date, chosen);
-                },
-                "primary wide",
-              ),
+          ? btn(
+              "Wear this",
+              () => log(chosen.ids, "Worn", false, date, chosen),
+              "primary wide",
             )
           : btn("Edit plan", () => builder(chosen.ids, chosen), "primary wide"))
     );
@@ -929,20 +912,15 @@ function card(r, c, w, undo) {
     names(r.ids) +
     "</div>" +
     (warning ? '<small class="warn">' + esc(warning) + "</small>" : "") +
-    '<span id="motion" aria-hidden="true"></span>' +
-    (needsSwitch()
-      ? '<input class="drag" type="checkbox" switch tabindex="-1" aria-hidden="true">'
-      : "") +
-    "</article>" +
+    '<span id="motion" aria-hidden="true"></span></article>' +
     '<div class="gestures">' +
-    tappable(btn("← Too cold", () => swipe("Cold"), "plain")) +
-    tappable(btn("↓ Not my style", () => swipe("Style"), "plain")) +
-    tappable(btn("Too hot →", () => swipe("Hot"), "plain")) +
+    btn("← Too cold", () => swipe("Cold"), "plain") +
+    btn("↓ Not my style", () => swipe("Style"), "plain") +
+    btn("Too hot →", () => swipe("Hot"), "plain") +
     "</div>" +
-    tappable(btn(
+    btn(
       icon("check") + (date === day() ? "Wear this" : "Plan look"),
       async () => {
-        buzz();
         const kind = date === day() ? "Worn" : "Planned";
         let existing = s.logs.find(
           (l) => l.date === date && l.kind === "Planned",
@@ -952,7 +930,7 @@ function card(r, c, w, undo) {
         render();
       },
       "primary wide wear",
-    ))
+    )
   );
 }
 function options(r, c, w) {
@@ -1016,7 +994,6 @@ function motion(deck, reason, amount = 1) {
 async function swipe(reason) {
   if (!shown || inFlight || !$("#deck")) return;
   inFlight = true;
-  buzz();
   let r = shown,
     id = uid(),
     deck = $("#deck"),
@@ -1072,38 +1049,6 @@ function bindDeck(deck) {
   let start = null,
     moved = false;
 
-  // iOS ticks when a finger drags a native switch across its middle. WebKit
-  // starts following the finger 200ms into a touch, so keep the invisible
-  // switch to one side of the finger and jump it to the other side to tick.
-  const knob = deck.querySelector("input.drag");
-  let on = false,
-    owed = false,
-    felt = null;
-  function follow(e, action) {
-    if (!knob) return;
-    if (action && action !== felt) owed = true;
-    felt = action;
-    if (owed && e.timeStamp - start.time > 220) {
-      on = !on;
-      owed = false;
-    }
-    knob.style.left =
-      e.clientX -
-      deck.getBoundingClientRect().left -
-      knob.offsetWidth / 2 +
-      (on ? -40 : 40) +
-      "px";
-  }
-  if (knob)
-    knob.onclick = (e) => {
-      // A plain tap goes through to the garment underneath.
-      if (!moved)
-        document
-          .elementsFromPoint(e.clientX, e.clientY)
-          .find((el) => el.matches("button[data-i]"))
-          ?.click();
-    };
-
   function resetDrag() {
     start = null;
     deck.style.transform = "";
@@ -1113,12 +1058,7 @@ function bindDeck(deck) {
   deck.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || inFlight) return;
     moved = false;
-    start = { x: e.clientX, y: e.clientY, id: e.pointerId, time: e.timeStamp };
-    if (knob) {
-      on = owed = knob.checked = false;
-      felt = null;
-      knob.style.left = "0px";
-    }
+    start = { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
   deck.onpointermove = (e) => {
     if (!start || e.pointerId !== start.id) return;
@@ -1129,8 +1069,6 @@ function bindDeck(deck) {
     deck.setPointerCapture(e.pointerId);
     deck.classList.add("dragging");
     let action = direction(x, y, 15);
-    // Tick when the colored glow appears or changes.
-    if (action && action !== deck.dataset.swipe) buzz();
     motion(deck, action, Math.hypot(x, y) / 65);
     deck.style.transform =
       "translate(" +
@@ -1140,7 +1078,6 @@ function bindDeck(deck) {
       "px) rotate(" +
       x * 0.022 +
       "deg)";
-    follow(e, action);
   };
   deck.onpointercancel = resetDrag;
   deck.onpointerup = (e) => {
@@ -1308,14 +1245,46 @@ function piece(id, ids) {
       btn("Edit garment", () => edit(i), "wide"),
   );
 }
-const statuses = ["Ready", "Laundry", "Unavailable", "Seasonal", "Archived"];
+async function deletePieces(ids) {
+  const removing = new Set(ids);
+  const count = removing.size;
+  if (
+    !confirm(
+      "Delete " +
+        count +
+        (count === 1 ? " piece" : " pieces") +
+        "? This removes them from outfits and history. Empty outfits and linked ratings will be removed.",
+    )
+  )
+    return;
+  await save(
+    (x) => {
+      x.items = x.items.filter((i) => !removing.has(i.id));
+      x.feedback = x.feedback.filter(
+        (e) => !e.ids.some((id) => removing.has(id)) && !removing.has(e.item),
+      );
+      for (const list of [x.logs, x.views]) {
+        for (const entry of list) {
+          if (!entry.ids.some((id) => removing.has(id))) continue;
+          entry.ids = entry.ids.filter((id) => !removing.has(id));
+          if (entry.features) entry.features = describe(entry.ids.map(item));
+        }
+      }
+      x.logs = x.logs.filter((l) => l.ids.length);
+      x.views = x.views.filter((v) => v.ids.length);
+      reset();
+      selected = [];
+      selecting = false;
+    },
+    count === 1 ? "Piece deleted" : "Pieces deleted",
+  );
+}
 function edit(i = { type: "" }, queue = []) {
   let files = queue,
     src = i.photo,
     version = 0,
     processing = false,
     failed = false;
-  let worn = s.logs.filter((l) => l.kind === "Worn" && l.ids.includes(i.id));
   sheet(
     i.id ? "Edit piece" : "Add clothes",
     '<div class="mini" id="preview">' +
@@ -1354,35 +1323,11 @@ function edit(i = { type: "" }, queue = []) {
         input("Brush size", "size", 18, "range", "min=3 max=55"),
       ) +
       '<canvas aria-label="Brush over the cutout" id="brush"></canvas><button type="button" id="resetCut">Reset cutout</button></details>' +
-      input("Name", "name", i.name, "text", 'required maxlength="100"') +
+      input("Name (optional)", "name", i.name, "text", 'maxlength="100"') +
+      sel("Category", "type", i.type, [["", "Choose category"], ...types]) +
+      "<details><summary>Color & temperature</summary>" +
+      input("Color", "color", i.color) +
       fields(
-        sel("Category", "type", i.type, [["", "Choose category"], ...types]),
-        input("Primary color", "color", i.color),
-      ) +
-      "<details><summary>Style, warmth & availability</summary>" +
-      fields(
-        input("Subtype", "sub", i.sub),
-        sel("Availability", "status", i.status, statuses),
-        input("Second color", "second", i.second),
-        sel("Pattern", "pattern", i.pattern, [
-          "Solid",
-          "Check",
-          "Stripe",
-          "Print",
-          "Other",
-        ]),
-        input("Material", "material", i.material),
-        sel("Fit", "fit", i.fit, ["Regular", "Slim", "Oversized"]),
-        sel("Style", "style", i.style, style),
-        sel("Formality", "form", i.form, forms),
-        sel("Layering", "layer", i.layer, ["Flexible", "Solo"]),
-        input(
-          "Insulation · 0–10",
-          "heat",
-          i.heat ?? 1,
-          "number",
-          'min="0" max="10" step=".1" required',
-        ),
         input(
           "Min °" + s.prefs.unit,
           "min",
@@ -1395,23 +1340,7 @@ function edit(i = { type: "" }, queue = []) {
           i.max !== "" && i.max != null ? f(i.max) : "",
           "number",
         ),
-        sel("Water resistant", "water", i.water, yes),
-        sel("Wind resistant", "wind", i.wind, yes),
       ) +
-      "<small>Typical insulation estimates range from 1 for a shirt to 5 for a heavy coat.</small></details><details><summary>Notes & cost</summary>" +
-      input("Notes", "notes", i.notes) +
-      fields(
-        input("Price ($)", "price", i.price, "number", 'min="0" step=".01"'),
-        input("Purchased", "bought", i.bought, "date"),
-      ) +
-      "<p>" +
-      worn.length +
-      " wears " +
-      (worn.length && i.price
-        ? " · $" + (i.price / worn.length).toFixed(2) + " per wear"
-        : "") +
-      "</p>" +
-      worn.map((l) => esc(l.date)).join(", ") +
       "</details>" +
       (i.id
         ? btn(
@@ -1423,23 +1352,13 @@ function edit(i = { type: "" }, queue = []) {
               go("Today");
             },
             "wide",
-          ) +
-          btn(
-            i.status === "Ready" ? "Send to laundry" : "Mark ready",
-            () =>
-              save(
-                (x) =>
-                  (x.items.find((a) => a.id === i.id).status =
-                    i.status === "Ready" ? "Laundry" : "Ready"),
-              ),
-            "wide",
-          )
+          ) + btn("Delete piece", () => deletePieces([i.id]), "wide danger")
         : ""),
     async (o) => {
       if (processing || failed)
         throw Error("Wait for a valid cutout or discard this photo.");
       if (!o.type) throw Error("Choose a garment category.");
-      if (!o.name.trim()) throw Error("Enter a name");
+      o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
       if (o.min && o.max && +o.min > +o.max) throw Error("Invalid range");
       if (
         s.items.some(
@@ -1460,9 +1379,9 @@ function edit(i = { type: "" }, queue = []) {
         id: i.id || uid(),
         photo: src,
         cutout: src !== i.photo ? true : i.cutout,
-        status: o.status || "Ready",
-        form: o.form || "1",
-        heat: +o.heat,
+        status: "Ready",
+        form: i.form || "1",
+        heat: i.type === o.type ? i.heat : heats[types.indexOf(o.type)],
         min: cel(o.min),
         max: cel(o.max),
       };
@@ -1576,7 +1495,6 @@ function edit(i = { type: "" }, queue = []) {
     start(list);
   };
   el.namedItem("type").onchange = (e) => {
-    el.heat.value = heats[types.indexOf(e.target.value)] ?? i.heat ?? 1;
     if (
       el.namedItem("name").value === autoName &&
       autoName.startsWith(colorHint + " ")
@@ -1598,7 +1516,7 @@ function edit(i = { type: "" }, queue = []) {
 function gallery() {
   return (
     '<div class="row"><h1>Wardrobe</h1>' +
-    btn(icon("plus"), () => edit(), "primary round", "Add") +
+    btn(icon("plus"), () => edit(), "plain round", "Add") +
     '</div><div class="searchBar"><input type="search" id="search" placeholder="Search your wardrobe" aria-label="Search" value="' +
     esc(search) +
     '">' +
@@ -1607,27 +1525,24 @@ function gallery() {
       () =>
         sheet(
           "Filters",
-          sel("Category", "type", filter, ["All", ...types]) +
-            sel("Availability", "status", status, ["All", ...statuses]),
+          sel("Category", "type", filter, ["All", ...types]),
           (o) => {
             filter = o.type;
-            status = o.status;
+
             go("Wardrobe");
           },
           "Apply",
         ),
-      filter !== "All" || status !== "All" ? "on" : "",
+      filter !== "All" ? "on" : "",
       "Filter wardrobe",
     ) +
     '</div><div class="row">' +
-    (filter === "All" && status === "All"
-      ? "<small>" +
-        s.items.filter((i) => i.status !== "Archived").length +
-        " pieces</small>"
+    (filter === "All"
+      ? "<small>" + s.items.length + " pieces</small>"
       : btn(
-          esc([filter, status].filter((a) => a !== "All").join(" · ")) + " ×",
+          esc(filter) + " ×",
           () => {
-            filter = status = "All";
+            filter = "All";
             render();
           },
           "tiny on",
@@ -1648,7 +1563,6 @@ function tiles() {
   let list = s.items.filter(
     (i) =>
       (filter === "All" || i.type === filter) &&
-      (status === "All" ? i.status !== "Archived" : i.status === status) &&
       [i.name, i.sub, i.color, i.style, i.material, i.notes]
         .join(" ")
         .toLowerCase()
@@ -1658,12 +1572,7 @@ function tiles() {
     list
       .map((i) =>
         btn(
-          pic(i) +
-            esc(i.name) +
-            "<br><small>" +
-            esc(i.type) +
-            (i.status === "Ready" ? "" : " · " + esc(i.status)) +
-            "</small>",
+          pic(i) + esc(i.name) + "<br><small>" + esc(i.type) + "</small>",
           () => {
             if (!selecting) return edit(i);
             selected = toggle(selected, i.id);
@@ -1675,29 +1584,11 @@ function tiles() {
       .join("") || "<p>No pieces here yet.</p>";
   $("#bulk").innerHTML = selected.length
     ? btn(
-        "Edit " + selected.length + " pieces",
-        () =>
-          sheet(
-            "Bulk edit",
-            sel("Availability", "status", "", ["", ...statuses]) +
-              sel("Style", "style", "", ["", ...style]) +
-              sel("Formality", "form", "", ["", ...forms]),
-            (o) =>
-              save((x) => {
-                for (let i of x.items)
-                  if (selected.includes(i.id))
-                    Object.assign(
-                      i,
-                      Object.fromEntries(
-                        Object.entries(o).filter(([, v]) => v),
-                      ),
-                    );
-                selected = [];
-                selecting = false;
-                reset();
-              }),
-          ),
-        "primary",
+        "Delete " +
+          selected.length +
+          (selected.length === 1 ? " piece" : " pieces"),
+        () => deletePieces(selected),
+        "wide danger",
       )
     : "";
 }
@@ -1781,7 +1672,6 @@ function builder(ids = [], prior) {
       btn(
         pic(i) +
           esc(i.name) +
-          (i.status === "Ready" ? "" : " · " + esc(i.status)) +
           '<span class="picked">' +
           icon("check") +
           "</span>",
@@ -1978,7 +1868,7 @@ function outfits() {
   let logs = s.logs.filter((l) => section === "All" || l.kind === section);
   return (
     '<div class="row"><h1>Outfits</h1>' +
-    btn(icon("plus"), () => builder(), "primary round", "Build") +
+    btn(icon("plus"), () => builder(), "plain round", "Build") +
     '</div><div class="scroll">' +
     ["All", "Saved", "Planned", "Worn"]
       .map((k) =>
@@ -2011,10 +1901,7 @@ function outfits() {
           '<div class="line">' +
           (l.kind === "Worn"
             ? btn("Check in", () => feedback(l.ids, l))
-            : tappable(btn("Wear today", () => {
-                buzz();
-                return log(l.ids, "Worn", false, day());
-              }))) +
+            : btn("Wear today", () => log(l.ids, "Worn", false, day()))) +
           btn(icon("edit"), () => builder(l.ids, l), "plain", "Edit") +
           btn(icon("copy"), () => builder(l.ids), "plain", "Duplicate") +
           btn(
@@ -2156,6 +2043,7 @@ function insights() {
     personalSummary(model, context(day()), getWeather(day())) +
     '<div class="grid">' +
     stats
+      .slice(0, 2)
       .map(
         ([k, v]) =>
           '<div class="panel"><span class="stat">' +
@@ -2166,7 +2054,7 @@ function insights() {
       )
       .join("") +
     "</div>" +
-    '<section class="panel"><h2>Comfort over time</h2><p>' +
+    "<details><summary>More insights</summary><h2>Comfort over time</h2><p>" +
     (comfort.length >= 10
       ? "First five " +
         rate(good(comfort.slice(0, 5)), 5) +
@@ -2177,7 +2065,7 @@ function insights() {
     Object.entries(counts)
       .map(([k, v]) => esc(k) + " · " + v + "<br>")
       .join("") +
-    "</section><details><summary>Learned preferences · " +
+    "<details><summary>Learned preferences · " +
     events.length +
     " signals</summary><p>Positive scores favor a choice or add warmth. Negative heat means a piece feels lighter. Style and thermal signals fade independently. Worn feedback carries more weight.</p>" +
     Object.entries(model)
@@ -2249,7 +2137,7 @@ function insights() {
         );
       })
       .join("") +
-    "</details>"
+    "</details></details>"
   );
 }
 function backup() {
@@ -2272,6 +2160,7 @@ async function restore(file) {
   if (o.app !== "Loominary" || o.demo !== demo)
     throw Error("Backup does not match this profile.");
   let data = migrate(o.data);
+  data.items.forEach((i) => (i.status = "Ready"));
   if (!demo && data.items.some((i) => i.tile != null))
     throw Error("Sample pieces cannot be restored here.");
   delete data.cache;

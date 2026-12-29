@@ -1117,6 +1117,7 @@ html {
   --tint: #eee8f6;
   --action: #392742;
   --actionText: #fff;
+  --rail: #ffffff;
   --gutter: #ede8ed;
   --app-width: min(100%, 520px);
   color-scheme: light;
@@ -1134,6 +1135,7 @@ html[data-theme="dark"] {
   --tint: #48355d;
   --action: #ddc1fa;
   --actionText: #251333;
+  --rail: #221d2b;
   --gutter: #0e0c12;
 }
 html,
@@ -1156,7 +1158,8 @@ body {
   place-items: start center;
 }
 @media (max-width: 520px) {
-  html, body {
+  html,
+  body {
     background: var(--canvas);
   }
 }
@@ -1202,18 +1205,16 @@ body {
 #frame > nav {
   position: static;
   transform: none;
-  padding: 6px 8px calc(16px + env(safe-area-inset-bottom, 0px));
-  background: var(--canvas);
-  border: 0;
-  box-shadow: none;
+  padding: 5px 8px max(5px, env(safe-area-inset-bottom));
+  background: var(--rail);
+  box-shadow: 0 -5px 24px #30103e05;
   flex: none;
 }
 #frame nav button {
   flex-direction: column;
-  padding: 10px 0;
-  min-height: 68px;
-  gap: 5px;
-  font-size: 12px;
+  padding: 7px 0;
+  gap: 4px;
+  font-size: 11px;
 }
 #frame .grid,
 dialog .grid {
@@ -1226,7 +1227,7 @@ dialog .grid {
   height: clamp(
     140px,
     calc(
-      100dvh - 570px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+      100dvh - 545px - env(safe-area-inset-bottom) - env(safe-area-inset-top)
     ),
     360px
   );
@@ -1539,7 +1540,7 @@ dialog::backdrop {
   #frame .flat {
     height: clamp(
       135px,
-      calc(100dvh - 525px - env(safe-area-inset-bottom)),
+      calc(100dvh - 500px - env(safe-area-inset-bottom)),
       220px
     );
   }
@@ -1549,7 +1550,7 @@ dialog::backdrop {
 }
 @media (max-height: 640px) {
   #frame .flat {
-    height: clamp(108px, calc(100dvh - 469px), 160px);
+    height: clamp(108px, calc(100dvh - 444px), 160px);
   }
   #frame > header {
     padding-block: 8px 2px;
@@ -1625,55 +1626,55 @@ dialog p {
   }
 }
 @media (max-height: 640px) and (max-width: 520px),
-       (max-height: 520px) and (pointer: coarse) {
+  (max-height: 520px) and (pointer: coarse) {
   #frame {
     --bar-top: calc(env(safe-area-inset-top, 0px) + 8px);
   }
 }
 
-/* Invisible switch over a button, so a real tap gives an iOS haptic tick. */
-.tap {
-  display: grid;
-  position: relative;
+/* Keep secondary actions light with generous tap targets. */
+main button:not(.primary, .on, .sky, .selected, [aria-pressed="true"]),
+dialog button:not(.primary, .on, [aria-pressed="true"]),
+dialog form > button.wide:not(.primary, .on),
+dialog .row:first-child button.plain {
+  background-color: transparent;
+  box-shadow: none;
 }
-.tap > label {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  overflow: hidden;
-  cursor: pointer;
-  -webkit-user-select: none;
-  user-select: none;
+main button:not(.flat button, .grid button),
+dialog button,
+summary {
+  min-height: 44px;
+  min-width: 44px;
 }
-.tap input[type="checkbox"] {
-  appearance: auto;
-  position: absolute;
-  width: auto;
-  min-height: 0;
-  margin: 0;
-  opacity: 0;
+main button.tiny,
+dialog button.tiny {
+  padding: 10px 14px;
 }
-.tap:active > button:not(:disabled) {
-  transform: scale(0.97);
+main button.wide,
+dialog form > button.wide {
+  min-height: 48px;
+  padding: 12px 16px;
+  margin-block: 6px;
 }
-
-/* Invisible switch over the outfit card, for iOS haptics during a swipe. */
-#deck input.drag {
-  appearance: auto;
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  max-width: none;
-  margin: 0;
-  opacity: 0;
-  outline: none;
-  touch-action: none;
-  z-index: 1;
+button.addPiece {
+  color: var(--active);
+  border: 1px solid currentColor;
 }
-#deck > .row button {
-  position: relative;
-  z-index: 2;
+#bulk:not(:empty) {
+  margin: 6px 0 14px;
+}
+#bulk button.danger,
+dialog form > button.wide.danger:not(.primary, .on) {
+  color: #ae3047;
+  border: 1px solid currentColor;
+}
+html[data-theme="dark"] #bulk button.danger,
+html[data-theme="dark"] dialog form > button.wide.danger:not(.primary, .on) {
+  color: #ffa6b4;
+}
+summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
