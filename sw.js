@@ -1,10 +1,12 @@
-const v = "loominary-19",
+const v = "loominary-20",
   files = [
     "./",
     "index.html",
     "style.css",
     "app.mjs",
     "engine.mjs",
+    "demo.mjs",
+    "collection.webp",
     "cities.json",
     "cutout.mjs",
     "garments.bin",

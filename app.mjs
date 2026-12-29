@@ -1,3 +1,4 @@
+import { sampleProfile } from "./demo.mjs";
 import { isolate } from "./cutout.mjs";
 import {
   types,
@@ -8,6 +9,7 @@ import {
   rank,
   learn,
   fitModel,
+  garmentHeat,
   styleContext,
   direction,
   nearestCity,
@@ -312,43 +314,6 @@ async function commit(fn, msg, redraw) {
     busy = false;
   }
 }
-const heats = [1, 1, 2, 2, 3, 0.4, 0.5, 0.5, 0.3, 0, 0];
-function sample() {
-  let a = fresh();
-  a.items = [
-    "Navy crewneck",
-    "Cable knit",
-    "Oxford shirt",
-    "Chinos",
-    "Indigo jeans",
-    "Wool trousers",
-    "Leather sneakers",
-    "Chelsea boots",
-    "Rain jacket",
-  ].map((name, j) => ({
-    name,
-    id: "g" + j,
-    tile: j,
-    type: types[[0, 0, 0, 1, 1, 1, 5, 5, 4][j]],
-    heat: [1.8, 2.3, 1, 1, 0.95, 1.4, 0.3, 0.6, 1.5][j],
-    color: [
-      "Navy",
-      "Ivory",
-      "Blue",
-      "Tan",
-      "Navy",
-      "Gray",
-      "White",
-      "Brown",
-      "Olive",
-    ][j],
-    form: [1, 2, 2, 2, 1, 3, 1, 2, 1][j],
-    status: "Ready",
-    water: j >= 7 ? "Yes" : "No",
-    wind: j === 8 ? "Yes" : "No",
-  }));
-  return a;
-}
 function convertOldPlans(profile) {
   for (const record of profile.logs) {
     if (record.kind === "Planned") {
@@ -362,7 +327,10 @@ async function load(mode) {
   switching = true;
   let profile;
   try {
-    profile = migrate((await read(mode)) || (mode ? sample() : fresh()));
+    const stored = await read(mode);
+    profile = stored ? migrate(stored) : undefined;
+    if (mode) profile = sampleProfile(profile);
+    else profile ??= fresh();
   } finally {
     switching = false;
   }
@@ -691,17 +659,33 @@ function adjust(which) {
     "Apply",
   );
 }
+function samplePicture(tile) {
+  const extra = tile >= 9,
+    size = extra ? 4 : 3,
+    index = extra ? tile - 9 : tile;
+  const pos = (n) => (100 * n) / (size - 1) + "%";
+  const image = extra ? "collection.webp" : "closet.webp";
+  return (
+    '<div class="demo" style="background-image:url(' +
+    image +
+    ");background-size:" +
+    size * 100 +
+    "% " +
+    size * 100 +
+    "%;background-position:" +
+    pos(index % size) +
+    " " +
+    pos(Math.floor(index / size)) +
+    '"></div>'
+  );
+}
 function pic(i) {
   return (
     '<div class="pic">' +
     (i.photo && i.cutout
       ? '<img alt="" src="' + esc(i.photo) + '">'
       : Number.isInteger(i.tile)
-        ? '<div class="demo" style="background-position:' +
-          (i.tile % 3) * 50 +
-          "% " +
-          Math.floor(i.tile / 3) * 50 +
-          '%"></div>'
+        ? samplePicture(i.tile)
         : icon("Wardrobe")) +
     "</div>"
   );
@@ -1674,8 +1658,6 @@ function edit(i = { type: "" }, queue = []) {
       o.color = o.color.trim();
       o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
       const specific = o.weatherMode === "specific";
-      const base = heats[types.indexOf(o.type)];
-      const warmth = specific ? (50 - Number(o.season)) / 50 : 0;
       if (
         s.items.some(
           (a) =>
@@ -1700,7 +1682,7 @@ function edit(i = { type: "" }, queue = []) {
         status: "Ready",
         form: i.form || "1",
         season: specific ? Number(o.season) : null,
-        heat: Math.max(0, base + warmth * Math.max(0.35, base * 0.95)),
+        heat: garmentHeat(o.type, specific ? o.season : null),
         min: "",
         max: "",
       };
@@ -2425,6 +2407,9 @@ function insights() {
     }
   return (
     "<h1>Insights</h1>" +
+    (demo
+      ? "<small>Your demo preferences are saved separately on this device.</small>"
+      : "") +
     personalSummary(model, context(day()), getWeather(day())) +
     '<div class="grid">' +
     stats
@@ -2529,6 +2514,7 @@ async function restore(file) {
   if (o.app !== "Loominary" || o.demo !== demo)
     throw Error("Backup does not match this profile.");
   let data = migrate(o.data);
+  if (demo) sampleProfile(data);
   convertOldPlans(data);
   data.items.forEach((i) => (i.status = "Ready"));
   if (!demo && data.items.some((i) => i.tile != null))

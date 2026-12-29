@@ -12,7 +12,7 @@ IndexedDB stores schema 2 snapshots with revision checks and atomic replacement.
 
 engine.mjs filters unavailable and restricted pieces, then searches combinations with a bounded beam. Warmth targets use apparent temperature, activity, exposure, removable layers and indoor conditions. Rain and wind resistance are scored separately. Colors and fits are heuristics. Learning replays decaying bounded signals with stronger weight for wear reports. Undo a swipe on Today or remove a wear record and its associated feedback from Outfits. Explicit style rejections outweigh the saved outfit bonus. Names provide initial style and formality estimates. Edit a piece to override them. Occasion and dress code inform ranking.
 
-Run `node --test test.mjs`. 38 tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
+Run `node --test test.mjs`. 41 tests cover weather windows, availability, constraints, seasonal transitions, protection, layers, learning, rotation, backup and migration. Two synthetic 60-day simulations compare personalized and fixed rankings using absolute warmth error. These use the model's own scale and cannot establish real-world benefit. Chromium checks covered a 390×844 touch viewport and desktop, demo isolation, photo entry, offline reload, export/restore, wear feedback, manual outfits, day adjustments and a captured Open-Meteo response. Physical iPhone behavior is unverified.
 
 ## Limits
 
@@ -56,3 +56,7 @@ Wears, likes, style rejections and piece swaps update bounded scores for individ
 Office uses Work preferences. Dinner and everyday outings starting at or after 6 pm use Evening. Earlier everyday outings use Weekend on Saturday and Sunday or Weekday otherwise. Other explicit occasions retain their own profiles. Feedback follows the original wear time when available. Older records fall back to date and occasion. The device clock determines the current hour. Insights shows the active profile.
 
 Hourly scoring uses remaining apparent temperatures during the routine and considers removable garments in discrete steps. After the scheduled return it considers the current hour and up to three more hours today. The outfit explanation shows layer changes and retains protective shells when needed. No additional network calls or remote storage are required.
+
+### Demo wardrobe
+
+The demo uses the same item editor, warmth calculation, learning model, ranking and IndexedDB transactions as the personal wardrobe, with a separate storage key and a sample forecast. It starts with 25 garments and no invented wear history. The first nine IDs remain stable. The one-time catalog upgrade preserves stored edits, deleted items, saved looks and feedback. New sample photos use a second locally cached sheet.

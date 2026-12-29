@@ -934,3 +934,9 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
   }
   return out;
 }
+const heats = [1, 1, 2, 2, 3, 0.4, 0.5, 0.5, 0.3, 0, 0];
+export function garmentHeat(type, season) {
+  const base = heats[types.indexOf(type)];
+  const warmth = season == null ? 0 : (50 - Number(season)) / 50;
+  return Math.max(0, base + warmth * Math.max(0.35, base * 0.95));
+}

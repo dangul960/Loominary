@@ -655,3 +655,106 @@ test("past and missing forecast hours do not drive afternoon layers", () => {
   );
   assert.equal(weather(h, day(), { ...window, hour: 19 }).cold, 6);
 });
+
+import { sampleProfile } from "./demo.mjs";
+import { garmentHeat } from "./engine.mjs";
+test("the demo uses complete editable pieces and the same warmth calculation", () => {
+  const profile = migrate(sampleProfile());
+  assert.equal(profile.items.length, 25);
+  assert.equal(new Set(profile.items.map((i) => i.tile)).size, 25);
+  for (const i of profile.items) {
+    assert(i.name && i.material && i.color && i.style && i.formOverride);
+    assert(["Yes", "No"].includes(i.water) && ["Yes", "No"].includes(i.wind));
+    assert(
+      i.weatherMode === "any"
+        ? i.season === null
+        : i.weatherMode === "specific" && Number.isFinite(i.season),
+    );
+    assert.equal(i.heat, garmentHeat(i.type, i.season));
+  }
+  assert.equal(profile.feedback.length + profile.logs.length, 0);
+});
+test("upgrading legacy sample data keeps edits, deletions, ratings and saved looks", () => {
+  const state = fresh();
+  state.items = [
+    {
+      ...g("g0", "Top", 1.8),
+      material: "",
+      style: "",
+      formOverride: "",
+      tile: 0,
+      color: "Navy",
+      water: "No",
+      wind: "No",
+    },
+    {
+      ...g("g1", "Top", 1),
+      tile: 1,
+      name: "My knit",
+      weatherMode: "any",
+      season: null,
+      material: "Cashmere",
+      style: "Minimal",
+      formOverride: "2",
+    },
+  ];
+  state.logs.push({ id: "fav", date: day(), kind: "Saved", ids: ["g0", "g1"] });
+  state.feedback.push({
+    id: "cold",
+    date: day(),
+    ids: ["g0"],
+    reason: "Cold",
+    zone: "Outside",
+    activity: "Everyday",
+    temp: 12,
+  });
+  const old = fitModel(state);
+  const updated = migrate(sampleProfile(state));
+  assert.equal(updated.items.length, 18);
+  assert.equal(updated.items[0].material, "Merino wool");
+  assert.equal(updated.items[1].material, "Cashmere");
+  assert.equal(updated.items[1].name, "My knit");
+  assert.equal(updated.items[1].season, null);
+  assert.equal(updated.logs[0].id, "fav");
+  assert.deepEqual(fitModel(updated), old);
+  updated.items.pop();
+  assert.equal(sampleProfile(updated).items.length, 17);
+});
+test("demo ratings change future picks through the normal model after reloading", () => {
+  const state = sampleProfile(),
+    context = { activity: "Everyday", hour: 8, exposure: "Mixed", room: 21 };
+  const climate = {
+    cold: 13,
+    hot: 18,
+    hours: [13, 14, 15, 17, 18].map((temp, hour) => ({ temp, hour })),
+  };
+  const pick = (profile) => rank(profile, context, climate)[0];
+  const initial = pick(state);
+  for (const reason of ["Cold", "Hot", "Style"]) {
+    const profile = sampleProfile();
+    profile.feedback = Array.from({ length: 4 }, (_, j) => ({
+      ...context,
+      id: "vote" + j,
+      ids: initial.ids,
+      coreIds: initial.ids,
+      reason,
+      swipe: true,
+      zone: "Outside",
+      temp: 15,
+      date: day(),
+    }));
+    const reloaded = sampleProfile(
+      migrate(JSON.parse(JSON.stringify(profile))),
+    );
+    reloaded.model = fitModel(reloaded);
+    const next = pick(reloaded);
+    if (reason === "Style") assert.notEqual(next.k, initial.k);
+    else
+      assert(
+        reason === "Cold"
+          ? next.total > initial.total
+          : next.total < initial.total,
+      );
+  }
+  assert.deepEqual(state.feedback, []);
+});
