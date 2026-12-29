@@ -23,6 +23,12 @@ const $ = (s) => document.querySelector(s),
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (x) => "&#" + x.charCodeAt(0) + ";");
 const paths = {
+  cold: "M12 2v20M3 7l18 10M3 17L21 7M9 4l3 3 3-3M9 20l3-3 3 3M3 11l4-2-1-4m12 14-1-4 4-2M6 19l1-4-4-2M18 5l-1 4 4 2",
+  dislike:
+    "M4 4l16 16M12 21l-9-9C-1 6 5 2 9 5M13 6C18 1 25 7 20 13l-2 2M15 18l-3 3",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.1",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  message: "M3 4h18v13H9l-6 4zM7 9h10M7 13h6",
   Today:
     "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2M19 2v5m-2.5-2.5h5",
   Wardrobe: "M9 7a3 3 0 1 1 4 3q-1 0-1 2L2 18v1h20v-1l-10-6",
@@ -136,11 +142,11 @@ function sheet(title, body, save, caption = "Save") {
     '<div class="row"><h2 tabindex="-1" autofocus id="sheetHeading">' +
     esc(title) +
     "</h2>" +
-    btn(icon("close"), () => modal.close(), "plain", "Close") +
+    btn(icon("close"), () => dismiss(modal), "plain", "Close") +
     "</div><form>" +
     body +
     (save && caption
-      ? '<button class="wide primary">' + caption + "</button>"
+      ? '<button class="wide primary">' + icon("check") + caption + "</button>"
       : "") +
     "</form>";
   modal.querySelector("form").onsubmit = async (e) => {
@@ -218,12 +224,12 @@ let tabAnimation;
 function go(t) {
   const tabs = ["Today", "Wardrobe", "Outfits", "Insights"];
   const direction = Math.sign(tabs.indexOf(t) - tabs.indexOf(tab));
-  prefs.close();
+  dismiss(prefs);
   tab = t;
   toast("");
   selecting = false;
   selected = [];
-  modal.close();
+  dismiss(modal);
   render();
   main.scrollTop = 0;
   scrollTo(0, 0);
@@ -235,10 +241,10 @@ function go(t) {
       .forEach((a) => a.cancel());
     tabAnimation = main.animate(
       [
-        { opacity: 0.55, transform: "translateX(" + direction * 14 + "px)" },
+        { opacity: 0.35, transform: "translateX(" + direction * 12 + "px)" },
         { opacity: 1, transform: "none" },
       ],
-      { duration: 225, easing: "cubic-bezier(.22,.7,.24,1)" },
+      { duration: 285, easing: "cubic-bezier(.22,.68,.23,1)" },
     );
   }
 }
@@ -282,7 +288,7 @@ async function save(fn, msg, redraw = true) {
     });
     s = next;
     if (redraw) {
-      modal.close();
+      dismiss(modal);
       queueMicrotask(render);
     }
     if (msg) toast(msg);
@@ -478,7 +484,7 @@ async function refresh(force = false, enable = false) {
   }
 }
 function useLocation() {
-  modal.close();
+  dismiss(modal);
   return refresh(true, true);
 }
 async function forgetLocation() {
@@ -500,7 +506,7 @@ function locationSheet(issue = "") {
         " Choose a city or enable location in browser settings.</p>"
       : "") +
       (!demo
-        ? btn("Use my location", useLocation, "wide") +
+        ? btn(icon("pin") + "Use my location", useLocation, "wide") +
           (s.prefs.loc ? btn("Clear location", forgetLocation, "wide") : "")
         : "") +
       input("City or postal code", "q", "", "text", "required"),
@@ -844,19 +850,27 @@ function weatherSheet(w) {
             ? "<p>Updated " + new Date(s.cache.at).toLocaleString() + "</p>"
             : "") +
           (loc?.auto
-            ? btn("Refresh location", useLocation, "wide primary")
-            : btn("Use my location", useLocation, "wide primary")) +
+            ? btn(
+                icon("reload") + "Refresh location",
+                useLocation,
+                "wide primary",
+              )
+            : btn(
+                icon("pin") + "Use my location",
+                useLocation,
+                "wide primary",
+              )) +
           (loc && !loc.auto
             ? btn(
                 "Refresh forecast",
                 () => {
-                  modal.close();
+                  dismiss(modal);
                   return refresh(true);
                 },
                 "wide",
               )
             : "") +
-          btn("Choose city", () => locationSheet(), "wide")),
+          btn(icon("pin") + "Choose city", () => locationSheet(), "wide")),
   );
   bindHourly();
 }
@@ -915,7 +929,7 @@ function today() {
         async () => {
           if (
             s.feedback.some((e) => e.log === chosen.id) &&
-            !confirm("Undo this wear and its check-in?")
+            !confirm("Undo this wear and its feedback?")
           )
             return;
           await save(
@@ -936,14 +950,8 @@ function today() {
       flatlay(chosen.ids) +
       '<p class="caption">' +
       names(chosen.ids) +
-      "</p><small>" +
-      checkSummary(chosen) +
-      "</small></article>" +
-      btn(
-        "How did it feel?",
-        () => feedback(chosen.ids, chosen),
-        "primary wide",
-      )
+      "</p></article>" +
+      wearButtons(chosen)
     );
   }
   let looks = rank(s, { ...c, change }, w, locks, skip, seen, date);
@@ -970,7 +978,7 @@ function today() {
         },
         "wide",
       ) +
-      btn("Open wardrobe", () => go("Wardrobe"), "wide") +
+      btn(icon("Wardrobe") + "Open wardrobe", () => go("Wardrobe"), "wide") +
       "</section>"
     );
   return head + card(shown, c, w, undo);
@@ -1051,7 +1059,7 @@ function card(r, c, w, undo) {
 function options(r, c, w) {
   sheet(
     "Outfit options",
-    btn("Why this outfit?", () => explain(r, c, w), "wide") +
+    btn(icon("info") + "Why this outfit?", () => explain(r, c, w), "wide") +
       btn(
         "Show another",
         () => {
@@ -1062,10 +1070,18 @@ function options(r, c, w) {
         },
         "wide",
       ) +
-      btn("Request a look", requestLook, "wide") +
-      btn("Edit outfit", () => builder(r.ids), "wide") +
-      btn("Give detailed feedback", () => feedback(r.ids), "wide") +
-      btn("Like this look", () => record(r.ids, "Like"), "wide") +
+      btn(icon("Today") + "Request a look", requestLook, "wide") +
+      btn(icon("edit") + "Edit outfit", () => builder(r.ids), "wide") +
+      btn(
+        icon("message") + "Give detailed feedback",
+        () => feedback(r.ids),
+        "wide",
+      ) +
+      btn(
+        icon("heart") + "Like this look",
+        () => record(r.ids, "Like"),
+        "wide",
+      ) +
       (locks.length || skip.length || seen.length || tune
         ? btn(
             "Clear adjustments",
@@ -1132,7 +1148,8 @@ async function swipe(reason) {
       {
         duration: matchMedia("(prefers-reduced-motion:reduce)").matches
           ? 0
-          : 145,
+          : 185,
+        easing: "cubic-bezier(.32,0,.65,.5)",
         fill: "forwards",
       },
     );
@@ -1358,7 +1375,7 @@ function piece(id, ids) {
         },
         "wide",
       ) +
-      btn("Edit garment", () => edit(i), "wide"),
+      btn(icon("edit") + "Edit garment", () => edit(i), "wide"),
   );
 }
 async function deletePieces(ids) {
@@ -1488,7 +1505,12 @@ function edit(i = { type: "" }, queue = []) {
               go("Today");
             },
             "wide",
-          ) + btn("Delete piece", () => deletePieces([i.id]), "wide danger")
+          ) +
+          btn(
+            icon("trash") + "Delete piece",
+            () => deletePieces([i.id]),
+            "wide danger",
+          )
         : ""),
     async (o) => {
       if (processing || failed)
@@ -1890,11 +1912,33 @@ function climate(d, ids) {
     zone: c.exposure === "Indoors" ? "Indoors" : "Outside",
   };
 }
-function checkSummary(l) {
-  return s.feedback
-    .filter((e) => e.log === l.id)
-    .map((e) => esc(e.reason + (thermal(e) && e.zone ? " · " + e.zone : "")))
-    .join(" / ");
+function wearButtons(l) {
+  return (
+    '<div class="wearFeedback" role="group" aria-label="Outfit feedback">' +
+    [
+      ["Cold", "Too cold", "cold"],
+      ["Style", "Not my style", "dislike"],
+      ["Hot", "Too hot", "sun"],
+    ]
+      .map(([reason, label, symbol]) => {
+        const prior = s.feedback.find(
+          (e) => e.log === l.id && e.reason === reason && !e.item,
+        );
+        return btn(
+          icon(symbol) + label,
+          () =>
+            prior
+              ? save((x) => {
+                  x.feedback = x.feedback.filter((e) => e.id !== prior.id);
+                }, "")
+              : record(l.ids, reason, l),
+          "plain",
+          label,
+        ).replace("<button ", '<button aria-pressed="' + Boolean(prior) + '" ');
+      })
+      .join("") +
+    "</div>"
+  );
 }
 function record(ids, reason, l, o = {}) {
   const clothes = ids.map(item),
@@ -1927,44 +1971,27 @@ function record(ids, reason, l, o = {}) {
     }
   } else delete e.zone;
   if (e.swipe) return save((x) => x.feedback.push(e), "", false);
-  return save((x) => {
-    x.feedback = x.feedback.filter((a) => {
-      let same = l
-        ? a.log === l.id
-        : !a.worn && a.date === date && key(a.ids) === key(ids);
-      return (
-        !same || thermal(a) !== thermal(e) || (thermal(e) && a.zone !== e.zone)
-      );
-    });
-    x.feedback.push(e);
-  }, "Feedback saved · Undo in Insights");
+  return save(
+    (x) => {
+      x.feedback = x.feedback.filter((a) => {
+        let same = l
+          ? a.log === l.id
+          : !a.worn && a.date === date && key(a.ids) === key(ids);
+        return (
+          !same ||
+          thermal(a) !== thermal(e) ||
+          (thermal(e) && a.zone !== e.zone)
+        );
+      });
+      x.feedback.push(e);
+    },
+    l ? "" : "Feedback saved · Undo in Insights",
+  );
 }
-function feedback(ids, l) {
-  const env = l?.climate || climate(l?.date || date, ids);
-  let zone = () => modal.querySelector("[name=zone]").value;
+function feedback(ids) {
   sheet(
-    l ? "Comfort check" : "What missed?",
-    (l
-      ? "<p>" +
-        names(ids) +
-        "</p><small>" +
-        checkSummary(l) +
-        "</small>" +
-        sel("Where", "zone", env.zone, ["Outside", "Indoors"]) +
-        '<div class="line">' +
-        [
-          ["Cold", "Too cold"],
-          ["Comfortable", "Comfortable"],
-          ["Hot", "Too warm"],
-        ]
-          .map(([r, t]) => btn(t, () => record(ids, r, l, { zone: zone() })))
-          .join("") +
-        "</div><p>Rate the style separately. Each location keeps its own comfort rating.</p>" +
-        btn("Loved the look", () => record(ids, "Like", l), "wide")
-      : "") +
-      (l
-        ? "<details><summary>Give specific feedback</summary>"
-        : sel("Where", "zone", env.zone, ["Outside", "Indoors"])) +
+    "What missed?",
+    sel("Where", "zone", climate(date, ids).zone, ["Outside", "Indoors"]) +
       sel("Reason", "reason", "", [
         ["", "Choose a reason"],
         ["Dislike", "Dislike combination"],
@@ -1984,15 +2011,12 @@ function feedback(ids, l) {
       sel("Applies to", "item", "", [
         ["", "Whole outfit"],
         ...ids.map((id) => [id, item(id).name]),
-      ]) +
-      (l
-        ? '<button class="wide primary" type="submit">Save detail</button></details>'
-        : ""),
+      ]),
     (o) => {
       if (!o.reason) throw Error("Choose a reason.");
-      return record(ids, o.reason, l, o);
+      return record(ids, o.reason, null, o);
     },
-    l ? "" : "Save feedback",
+    "Save feedback",
   );
 }
 function personalSummary(m, c, w) {
@@ -2068,17 +2092,19 @@ function outfits() {
             .join("") +
           "</div>" +
           names(l.ids) +
-          (l.kind === "Worn" ? "<p>" + checkSummary(l) + "</p>" : "") +
+          (l.kind === "Worn" ? wearButtons(l) : "") +
           '<div class="line">' +
           (l.kind === "Worn"
-            ? btn("Check in", () => feedback(l.ids, l))
-            : btn("Wear today", () => log(l.ids, "Worn", false, day()))) +
+            ? ""
+            : btn(icon("check") + "Wear today", () =>
+                log(l.ids, "Worn", false, day()),
+              )) +
           btn(icon("edit"), () => builder(l.ids, l), "plain", "Edit") +
           btn(icon("copy"), () => builder(l.ids), "plain", "Duplicate") +
           btn(
             icon("trash"),
             () => {
-              if (confirm("Remove this record and its check-in?"))
+              if (confirm("Remove this record and its feedback?"))
                 return save((x) => {
                   x.logs = x.logs.filter((a) => a.id !== l.id);
                   x.feedback = x.feedback.filter((a) => a.log !== l.id);
@@ -2163,14 +2189,8 @@ function insights() {
       )
       .join("") +
     "</div>" +
-    "<details><summary>More insights</summary><h2>Comfort over time</h2><p>" +
-    (comfort.length >= 10
-      ? "First five " +
-        rate(good(comfort.slice(0, 5)), 5) +
-        " · Latest five " +
-        rate(good(comfort.slice(-5)), 5)
-      : "Check in after 10 wears to compare your first and latest five reports.") +
-    "</p>" +
+    "<details><summary>More insights</summary>" +
+    (Object.keys(counts).length ? "<h3>Temperature feedback</h3>" : "") +
     Object.entries(counts)
       .map(([k, v]) => esc(k) + " · " + v + "<br>")
       .join("") +
@@ -2310,7 +2330,7 @@ function settings() {
   let p = s.prefs;
   return (
     '<div class="row"><h2 id="prefsHeading" autofocus tabindex="-1">Settings</h2>' +
-    btn(icon("close"), () => prefs.close(), "plain", "Close settings") +
+    btn(icon("close"), () => dismiss(prefs), "plain", "Close settings") +
     "</div>" +
     '<div class="settings"><h3>Appearance</h3><div role="group" aria-label="Appearance" class="modes">' +
     [
@@ -2362,9 +2382,9 @@ function settings() {
     ["Weekday", "Weekend"]
       .map((d) => btn(d + " routine", () => adjust(d), "wide"))
       .join("") +
-    btn("Review learning", () => go("Insights"), "wide") +
+    btn(icon("Insights") + "Review learning", () => go("Insights"), "wide") +
     '</div><details><summary>Privacy & backups</summary><p>Photos, history and preferences live in this browser. Clearing site data, storage pressure or changing devices can remove them. Install before adding pieces. Backups include photos and location in plain text. Store them privately.</p><small id="quota"></small>' +
-    btn("Export full backup", backup, "wide primary") +
+    btn(icon("download") + "Export full backup", backup, "wide primary") +
     '<label>Restore backup<input type="file" id="restore" accept=".json"></label></details>' +
     btn(
       demo ? "Exit demo" : "Explore sample wardrobe",
@@ -2397,6 +2417,26 @@ function showPrefs() {
   prefs.scrollTop = pos;
   bindBackups();
 }
+// Avoid restoring pointer focus to the trigger underneath a closing sheet.
+document.addEventListener(
+  "pointerdown",
+  () => document.documentElement.classList.add("pointerMode"),
+  true,
+);
+document.addEventListener(
+  "keydown",
+  () => document.documentElement.classList.remove("pointerMode"),
+  true,
+);
+function dismiss(dialog) {
+  if (!dialog.open) return;
+  dialog.close();
+  if (document.documentElement.classList.contains("pointerMode")) {
+    const active = document.activeElement;
+    if (active?.matches("button,summary,input,select,textarea,[tabindex]"))
+      active.blur();
+  }
+}
 // Only dismiss the top dialog when the entire tap lands on its backdrop.
 for (const dialog of [modal, prefs]) {
   let startedOutside = false;
@@ -2417,7 +2457,7 @@ for (const dialog of [modal, prefs]) {
     startedOutside = false;
   });
   dialog.addEventListener("click", (e) => {
-    if (startedOutside && outside(e)) dialog.close();
+    if (startedOutside && outside(e)) dismiss(dialog);
     startedOutside = false;
   });
 }
