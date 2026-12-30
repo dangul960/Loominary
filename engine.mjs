@@ -142,7 +142,6 @@ const band = (t) =>
 const trait = (field, value) =>
   field + " " + String(value).trim().toLowerCase();
 const traits = ["Color", "Pattern", "Formality", "Fit", "Material"];
-// Supply usable formality defaults without requiring a garment questionnaire.
 const plain = (v) =>
   String(v || "")
     .trim()
@@ -171,6 +170,7 @@ export function similarItems(item, items) {
           }))),
   );
 }
+// Supply usable formality defaults without requiring a garment questionnaire.
 export function garmentTraits(i) {
   const name = i.name || "";
   const sport =
