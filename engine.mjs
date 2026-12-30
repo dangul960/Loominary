@@ -399,7 +399,8 @@ export function nearestCity(rows, lat, lon) {
   return city;
 }
 export function direction(x, y, threshold = 52) {
-  if (y > threshold && y > Math.abs(x) * 1.1) return "Style";
+  if (Math.abs(y) > threshold && Math.abs(y) > Math.abs(x) * 1.1)
+    return y < 0 ? "Similar" : "Style";
   if (Math.abs(x) > threshold && Math.abs(x) > Math.abs(y) * 1.1)
     return x < 0 ? "Cold" : "Hot";
   return null;
@@ -850,7 +851,31 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     const allowed = list.filter(
       (r) => !seen.includes(r.k) && (!wet || gaps(r) <= gaps(previous)),
     );
-    if (change.reason === "Style") {
+    if (change.reason === "Similar") {
+      // Compare against the first look in this browsing session to limit drift.
+      // Keep normal weather, occasion, rotation and learned scores in play.
+      const byId = new Map(active.map(i => [i.id, i]));
+      const anchor = (change.anchor || change.ids).map(id => byId.get(id)).filter(Boolean);
+      const slots = new Map(anchor.map(i => [i.type, i]));
+      list = allowed.filter(r => r.k !== previous.k && r.v >= list[0].v - 7);
+      for (const r of list) {
+        let distance = Math.abs(r.total - previous.total) * 1.25;
+        for (const id of r.ids) {
+          const piece = byId.get(id), ref = slots.get(piece.type);
+          if (!ref) {
+            distance += 1.4;
+            continue;
+          }
+          distance += Math.abs(piece.form - ref.form) * 1.5;
+          if (piece.sport !== ref.sport) distance += 1.5;
+          if (piece.material && ref.material && piece.material !== ref.material) distance += 0.65;
+          if (piece.color && ref.color && piece.color !== ref.color)
+            distance += hue(piece.color) === hue(ref.color) ? 0.25 : 0.85;
+        }
+        distance += anchor.filter(i => !r.ids.some(id => byId.get(id).type === i.type)).length * 1.4;
+        r.v -= distance;
+      }
+    } else if (change.reason === "Style") {
       const freshCore = allowed.filter(
         (r) => r.core !== previous.core && r.v >= list[0].v - 7,
       );

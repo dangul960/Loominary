@@ -2160,3 +2160,13 @@ dialog.cutEditor[open] {
 .cutEditor fieldset button { min-width: 44px; padding-inline: 10px; }
 .cutEditor select { min-width: 0; }
 #undoCut:disabled { opacity: 0.35; }
+
+#deck[data-swipe="Similar"] {
+  --glow: 38 176 153;
+  --badge: #17685e;
+}
+.gestures button.plain {
+  padding-inline: 2px;
+  font-size: clamp(11px, 3.3vw, 13px);
+  white-space: nowrap;
+}

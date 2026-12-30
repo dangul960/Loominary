@@ -206,7 +206,7 @@ test("style and thermal learning stay separate", () => {
   );
 });
 import { fitModel, direction, nearestCity } from "./engine.mjs";
-test("gesture directions exclude taps, upward and diagonal movement", () => {
+test("gesture directions include upward browsing and exclude taps and diagonals", () => {
   assert.deepEqual(
     [
       [-88, 10],
@@ -216,7 +216,7 @@ test("gesture directions exclude taps, upward and diagonal movement", () => {
       [25, 5],
       [60, 61],
     ].map(([x, y]) => direction(x, y)),
-    ["Cold", "Hot", "Style", null, null, null],
+    ["Cold", "Hot", "Style", "Similar", null, null],
   );
 });
 test("each temperature response changes the next recommendation in the requested direction", () => {
@@ -842,4 +842,23 @@ test("recover a faded cuff without crossing a gap or growing indefinitely", () =
   assert.equal(result[30 * 64 + 47], 0);
   assert.equal(result[30 * 64 + 27], 0);
   assert.equal(result[24 * 64 + 32], 0);
+});
+
+test("similar browsing keeps the outfit context, locks and preference history", () => {
+  const state = fresh();
+  const top = { material: "Linen", color: "Blue" };
+  state.items = [
+    g("first", "Top", 1, top),
+    g("contrast", "Top", 1, { material: "Mesh", color: "Red" }),
+    g("near", "Top", 1, top),
+    g("pants", "Bottom", 1),
+  ];
+  const ids = ["first", "pants"];
+  const browse = { ...c, change: { reason: "Similar", ids } };
+  const before = JSON.stringify(state);
+  const next = rank(state, browse, wx(18), ["pants"])[0];
+  assert(next.ids.includes("near") && next.ids.includes("pants"));
+  assert(!rank(state, browse, wx(18), ids).length);
+  assert(!rank(state, browse, wx(18), ["pants"], ["contrast"], [next.k]).length);
+  assert.equal(JSON.stringify(state), before);
 });

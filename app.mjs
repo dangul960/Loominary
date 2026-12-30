@@ -1092,7 +1092,7 @@ function card(r, c, w, undo) {
   const label =
     r.notice || (change?.reason === "Style" ? "New combination" : "Your outfit");
   return (
-    '<article class="look" id="deck" tabindex="0" aria-label="Recommended outfit. Left for too cold, right for too hot, down for not my style.">' +
+    '<article class="look" id="deck" tabindex="0" aria-label="Recommended outfit. Left for too cold, right for too hot, up for a similar outfit, down for not my style.">' +
     '<div class="row"><h2>' +
     esc(label) +
     '</h2><div class="line">' +
@@ -1119,6 +1119,7 @@ function card(r, c, w, undo) {
     '<span id="motion" aria-hidden="true"></span></article>' +
     '<div class="gestures">' +
     btn("← Too cold", () => swipe("Cold"), "plain") +
+    btn("↑ Similar", () => swipe("Similar"), "plain") +
     btn("↓ Not my style", () => swipe("Style"), "plain") +
     btn("Too hot →", () => swipe("Hot"), "plain") +
     "</div>" +
@@ -1170,13 +1171,13 @@ function options(r, c, w) {
             "wide",
           )
         : "") +
-      "<p>Tap a piece to swap or lock it. Swipe left for a warmer look, right for a cooler one, or down for a different style.</p>",
+      "<p>Tap a piece to swap or lock it. Swipe left for a warmer look, right for a cooler one, or down for a different style. Swipe up for a similar outfit without changing your preferences.</p>",
   );
 }
 async function undoSwipe() {
   if (inFlight || !historyStack.length) return;
   const previous = historyStack.at(-1);
-  await save(
+  if (previous.id) await save(
     (x) => {
       x.feedback = x.feedback.filter((e) => e.id !== previous.id);
     },
@@ -1196,7 +1197,7 @@ async function undoSwipe() {
 function motion(deck, reason, amount = 1) {
   const hint = deck.querySelector("#motion");
   const label =
-    { Cold: "🥶 Too cold", Hot: "🥵 Too hot", Style: "🙅 Not my style" }[
+    { Cold: "🥶 Too cold", Hot: "🥵 Too hot", Similar: "🔄 Similar outfit", Style: "🙅 Not my style" }[
       reason
     ] || "";
   if (hint.textContent !== label) hint.textContent = label;
@@ -1206,8 +1207,9 @@ function motion(deck, reason, amount = 1) {
 async function swipe(reason) {
   if (!shown || inFlight || !$("#deck")) return;
   inFlight = true;
+  const browsing = reason === "Similar";
   let r = shown,
-    id = uid(),
+    id = browsing ? null : uid(),
     deck = $("#deck"),
     old = {
       id,
@@ -1223,13 +1225,27 @@ async function swipe(reason) {
     ["Top", "Bottom", "Dress", "Midlayer", "Coat"].includes(item(id).type),
   );
   try {
+    const next = { reason, ids: r.ids };
+    let alternative;
+    if (browsing) {
+      next.anchor = change?.anchor || r.ids;
+      alternative = rank(s, { ...context(), change: next }, getWeather(),
+        locks, skip, [...seen, r.k], date)[0];
+      if (!alternative) {
+        deck.classList.remove("dragging");
+        deck.style.transform = "";
+        motion(deck, null);
+        toast("No more similar outfits available");
+        return;
+      }
+    }
     motion(deck, reason);
     let animation = deck.animate?.(
       [
         { transform: deck.style.transform || "none" },
         {
           transform:
-            reason === "Style"
+            browsing ? "translateY(-65px)" : reason === "Style"
               ? "translateY(65px)"
               : "translateX(" + (reason === "Cold" ? "-" : "") + "90px)",
           opacity: 0,
@@ -1243,7 +1259,7 @@ async function swipe(reason) {
         fill: "forwards",
       },
     );
-    const persisted = record(r.ids, reason, null, {
+    const persisted = browsing ? null : record(r.ids, reason, null, {
       id,
       swipe: true,
       coreIds,
@@ -1251,10 +1267,10 @@ async function swipe(reason) {
     });
     await Promise.all([persisted, animation?.finished.catch(() => {})]);
     historyStack.push(old);
-    exact = null;
+    exact = alternative?.ids ?? null;
     seen.push(r.k);
     regen++;
-    change = { reason, ids: r.ids };
+    change = next;
     if (reason === "Cold" || reason === "Hot")
       tune = reason === "Cold" ? "Warmer" : "Cooler";
     if (tab === "Today") render();
@@ -1301,7 +1317,7 @@ function bindDeck(deck) {
       "translate(" +
       x * 0.32 +
       "px," +
-      Math.max(-12, y * 0.32) +
+      y * 0.32 +
       "px) rotate(" +
       x * 0.022 +
       "deg)";
@@ -1328,7 +1344,7 @@ function bindDeck(deck) {
     true,
   );
   deck.onkeydown = (e) => {
-    let reason = { ArrowLeft: "Cold", ArrowRight: "Hot", ArrowDown: "Style" }[
+    let reason = { ArrowLeft: "Cold", ArrowRight: "Hot", ArrowUp: "Similar", ArrowDown: "Style" }[
       e.key
     ];
     if (reason && !e.repeat) {
@@ -3004,6 +3020,7 @@ function render() {
     date === day() &&
     $("#deck") &&
     !busy &&
+    change?.reason !== "Similar" &&
     !s.views.some((v) => v.date === day()) &&
     !loading
   ) {

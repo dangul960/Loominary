@@ -31,7 +31,7 @@ Chromium tests used a synthetic garment photograph, two simulated GPS positions,
 
 ## Single-outfit release
 
-Today presents one look. Swipe left for too cold, right for too hot and down for a style mismatch. The captions and keyboard arrows are alternatives. A thermal swipe shifts the target and reranks available looks by insulation. A style swipe favors a different core combination. The session excludes already viewed combinations. Undo removes the most recent signal and restores the previous selection. The menu keeps detail and manual controls accessible.
+Today presents one look. Swipe left for too cold, right for too hot and down for a style mismatch. Swipe up for a similar look based on the first outfit, weather, locks and existing preferences. Browsing and undoing a similar look only change the current session. The captions and keyboard arrows are alternatives. A thermal swipe shifts the target and reranks available looks by insulation. A style swipe favors a different core combination. The session excludes already viewed combinations. Undo removes the most recent signal and restores the previous selection. The menu keeps detail and manual controls accessible.
 
 Each rating commits a versioned profile in one IndexedDB transaction. The stored model contains numerical weights and observation counts. Replaying the rating history on write, import and startup keeps undo and reset deterministic. Style swipes update the exact combination, individual pieces and shared attributes. Feedback on a worn outfit carries more weight than a swipe. Insights exposes learned values. No remote training service is used.
 
