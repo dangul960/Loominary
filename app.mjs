@@ -1801,7 +1801,7 @@ function edit(i = { type: "" }, queue = []) {
       <small role="status">Preparing photo…</small>
       <fieldset disabled>
         <div class="row"><select aria-label="Tool"><option>Erase</option><option>Restore</option><option>Pan</option></select>
-        <button id="zoom">2×</button><button id="resetCut">Reset</button></div>
+        <button id="zoom">2×</button><button id="undoCut" aria-label="Undo crop edit" disabled>${icon("undo")}</button><button id="resetCut">Reset</button></div>
         <label>Brush size<input id="size" type="range" min="3" max="55" value="18"></label>
         <label>Edge trim<input id="trim" type="range" min="12" max="88" value="50"></label>
       </fieldset>`;
@@ -1824,9 +1824,26 @@ function edit(i = { type: "" }, queue = []) {
       if (!editor.open) return;
       rollback = cut.checkpoint();
       trim.value = cut.edge ?? 50;
+      const undo = find("#undoCut"), edits = [];
+      let edge = trim.value, trimming = false;
+      function remember() {
+        if (edits.length === 15) edits.shift();
+        edits.push({ edge, restore: cut.checkpoint() });
+        undo.disabled = false;
+      }
       const draw = cut.refine(canvas, mode, find("#size"), () => {
         note.textContent = "";
-      });
+      }, remember);
+      undo.onclick = () => {
+        const previous = edits.pop();
+        if (!previous) return;
+        previous.restore();
+        trim.value = edge = previous.edge;
+        trimming = false;
+        undo.disabled = !edits.length;
+        note.textContent = "Edit undone";
+        draw();
+      };
       const zoom = find("#zoom");
       let scale = 1;
       function fit() {
@@ -1843,16 +1860,29 @@ function edit(i = { type: "" }, queue = []) {
         stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
         note.textContent = scale === 2 ? "Choose Pan to move around." : "";
       };
-      mode.onchange = () => canvas.style.touchAction = mode.value === "Pan" ? "auto" : "none";
-      trim.oninput = () => {
-        cut.adjust(+trim.value);
+      mode.onchange = () => {
+        canvas.style.touchAction = mode.value === "Pan" ? "auto" : "none";
+        note.textContent = mode.value === "Restore" ? "Brush over faded areas to bring them back." : "";
         draw();
       };
-      find("#resetCut").onclick = () => {
-        trim.value = 50;
-        trim.oninput();
+      function adjustEdge() {
+        edge = trim.value;
+        cut.adjust(+edge);
+        note.textContent = "";
+        draw();
+      }
+      trim.oninput = () => {
+        if (!trimming) remember();
+        trimming = true;
+        adjustEdge();
       };
-      note.textContent = "Adjusting edges resets brush edits.";
+      trim.onchange = trim.onblur = () => { trimming = false; };
+      find("#resetCut").onclick = () => {
+        remember();
+        trim.value = 50;
+        adjustEdge();
+      };
+      note.textContent = "Slide left to keep more. Trimming resets brush edits.";
       apply.disabled = find("fieldset").disabled = false;
       apply.onclick = async () => {
         try {

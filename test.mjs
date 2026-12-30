@@ -815,3 +815,31 @@ test("legacy Style labels are inert while rejection learns fabric, color and pai
   assert.equal(best(18, profile).v, baseline);
   assert.equal("style" in photoDefaults({ type: "Top" }, "Blue"), false);
 });
+
+import { garmentMask } from "./cutout.mjs";
+
+test("confident light fabric survives even when it matches the frame", () => {
+  const prob = new Float32Array(64 * 64);
+  const rgb = new Uint8ClampedArray(prob.length * 4).fill(240);
+  prob.fill(0.95, 30 * 64, 34 * 64);
+  const result = garmentMask(prob, rgb, 64);
+  assert(result[32 * 64 + 30] > 0.9);
+  assert.equal(result[29 * 64 + 30], 0);
+});
+
+test("recover a faded cuff without crossing a gap or growing indefinitely", () => {
+  const prob = new Float32Array(64 * 64);
+  const rgb = new Uint8ClampedArray(prob.length * 4).fill(250);
+  for (let y = 25; y < 35; y++)
+    for (let x = 15; x < 50; x++) {
+      const j = y * 64 + x;
+      if (x === 28) continue;
+      rgb.fill(34, j * 4, j * 4 + 3);
+      if (x >= 30 && x < 35) prob[j] = 0.9;
+    }
+  const result = garmentMask(prob, rgb, 64);
+  assert(result[30 * 64 + 43] > 0.38);
+  assert.equal(result[30 * 64 + 47], 0);
+  assert.equal(result[30 * 64 + 27], 0);
+  assert.equal(result[24 * 64 + 32], 0);
+});

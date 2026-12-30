@@ -249,6 +249,51 @@ function surface(w, h) {
 }
 const retry =
   "Could not isolate a garment. Lay one piece flat with space around the edges on a contrasting surface.";
+// Recover connected fabric where the model fades at cuffs, hems and folds.
+// A color shared with the background never vetoes a confident prediction.
+export function garmentMask(prob, rgb, width, lo = 0, hi = 1) {
+  const scores = new Float32Array(prob.length);
+  const queue = new Uint32Array(prob.length);
+  const border = new Uint32Array(4096), fabric = new Uint32Array(4096);
+  const bin = k => (rgb[k] >> 4) * 256 + (rgb[k + 1] >> 4) * 16 + (rgb[k + 2] >> 4);
+  let end = 0;
+  for (let j = 0; j < scores.length; j++) {
+    const p = scores[j] = (prob[j] - lo) / (hi - lo);
+    const x = j % width;
+    if (p >= 0.65) {
+      fabric[bin(4 * j)]++;
+      queue[end++] = j;
+    } else if (p < 0.1 && (x < 12 || x >= width - 12 ||
+      j < 12 * width || j >= scores.length - 12 * width)) {
+      border[bin(4 * j)]++;
+    }
+  }
+  const seen = new Uint8Array(scores.length);
+  function extend(from, to) {
+    if (seen[to] || scores[to] >= 0.65) return;
+    const k = to * 4, b = bin(k);
+    if (fabric[b] < 12 || fabric[b] < 4 * border[b]) return;
+    for (let c = 0; c < 3; c++)
+      if (Math.abs(rgb[k + c] - rgb[4 * from + c]) > 22) return;
+    seen[to] = 1;
+    scores[to] = Math.max(scores[to], 0.43);
+    queue[end++] = to;
+  }
+  // Bound growth to 12 pixels on the 320px inference grid.
+  let head = 0;
+  for (let step = 0; step < 12 && head < end; step++) {
+    const stop = end;
+    while (head < stop) {
+      const j = queue[head++];
+      if (j % width) extend(j, j - 1);
+      if (j % width !== width - 1) extend(j, j + 1);
+      if (j >= width) extend(j, j - width);
+      if (j + width < scores.length) extend(j, j + width);
+    }
+  }
+  return scores;
+}
+
 export async function isolate(file) {
   let img = new Image(),
     url = URL.createObjectURL(file);
@@ -281,35 +326,17 @@ export async function isolate(file) {
       hi = Math.max(hi, v);
     }
     if (!(hi - lo > 0.25 && hi > 0.4)) throw Error(retry);
-    // Remove trapped background between sleeves when its color is common along the frame.
-    const hist = new Uint32Array(4096),
-      fg = new Uint32Array(4096);
-    function bin(j) {
-      return (
-        (rgb[j * 4] >> 4) * 256 +
-        (rgb[j * 4 + 1] >> 4) * 16 +
-        (rgb[j * 4 + 2] >> 4)
-      );
-    }
-    for (let j = 0; j < prob.length; j++) {
-      let x = j % 320,
-        y = Math.floor(j / 320);
-      if (prob[j] < 0.1 && (x < 24 || x > 295 || y < 24 || y > 295))
-        hist[bin(j)]++;
-      if (prob[j] > 0.8) fg[bin(j)]++;
-    }
-    for (let j = 0; j < prob.length; j++) {
-      let b = bin(j);
-      if (hist[b] > 45 && hist[b] > fg[b] * 1.5) prob[j] *= 0.15;
-    }
+    const confidence = garmentMask(prob, rgb, 320, lo, hi);
     let mask = surface(w, h),
       out = surface(w, h),
       original = src.getImageData(0, 0, w, h).data;
     function adjust(threshold) {
       let data = small.createImageData(320, 320);
-      for (let j = 0; j < prob.length; j++)
-        data.data[j * 4 + 3] =
-          255 * (0.5 + ((prob[j] - lo) / (hi - lo) - threshold / 100) * 4);
+      // Keep the slider midpoint forgiving. Its upper end still trims tightly.
+      const cutoff = threshold <= 50 ? 0.1 + (threshold - 12) * 0.005
+        : 0.29 + (threshold - 50) * 0.015;
+      for (let j = 0; j < confidence.length; j++)
+        data.data[j * 4 + 3] = 255 * (0.5 + (confidence[j] - cutoff) * 6);
       small.putImageData(data, 0, 0);
       mask.clearRect(0, 0, w, h);
       mask.drawImage(small.canvas, 0, 0, w, h);
@@ -359,6 +386,12 @@ export async function isolate(file) {
       )
         throw Error(retry);
       compose();
+      // Include the translucent fringe beyond the solid bounding box.
+      const pad = Math.ceil(Math.max(w, h) / 160);
+      left = Math.max(0, left - pad);
+      top = Math.max(0, top - pad);
+      right = Math.min(w - 1, right + pad);
+      bottom = Math.min(h - 1, bottom + pad);
       let canvas = surface(640, 640),
         dw = right - left + 1,
         dh = bottom - top + 1,
@@ -405,13 +438,19 @@ export async function isolate(file) {
         color: closest(red / n, green / n, blue / n),
       };
     }
-    function refine(canvas, mode, size, onchange) {
+    function refine(canvas, mode, size, onchange, beforeStroke = () => {}) {
       canvas.width = w;
       canvas.height = h;
       let g = canvas.getContext("2d");
       function draw() {
         compose();
         g.clearRect(0, 0, w, h);
+        // Show the missing fabric as a faint guide only while restoring.
+        if (mode.value === "Restore") {
+          g.globalAlpha = 0.25;
+          g.drawImage(src.canvas, 0, 0);
+          g.globalAlpha = 1;
+        }
         g.drawImage(out.canvas, 0, 0);
       }
       draw();
@@ -440,6 +479,7 @@ export async function isolate(file) {
       canvas.onpointerdown = (e) => {
         if (mode.value === "Pan" || !e.isPrimary) return;
         canvas.setPointerCapture(e.pointerId);
+        beforeStroke();
         prev = {};
         paint(e);
       };
@@ -452,8 +492,15 @@ export async function isolate(file) {
     }
     adjust(50);
     function checkpoint() {
-      const before = mask.getImageData(0, 0, w, h);
-      return () => mask.putImageData(before, 0, 0);
+      // Only alpha affects destination-in. Keep each undo step under 1 MiB.
+      const alpha = new Uint8Array(w * h);
+      const data = mask.getImageData(0, 0, w, h).data;
+      for (let j = 0; j < alpha.length; j++) alpha[j] = data[j * 4 + 3];
+      return () => {
+        const image = mask.createImageData(w, h);
+        for (let j = 0; j < alpha.length; j++) image.data[j * 4 + 3] = alpha[j];
+        mask.putImageData(image, 0, 0);
+      };
     }
     return { adjust, render, refine, checkpoint };
   } finally {

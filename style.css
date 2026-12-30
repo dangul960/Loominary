@@ -2156,3 +2156,7 @@ dialog.cutEditor[open] {
 }
 .cutEditor input { min-width: 0; margin: 0; }
 .cutEditor small { min-height: 20px; text-align: center; }
+.cutEditor fieldset .row { gap: 6px; }
+.cutEditor fieldset button { min-width: 44px; padding-inline: 10px; }
+.cutEditor select { min-width: 0; }
+#undoCut:disabled { opacity: 0.35; }
