@@ -51,6 +51,7 @@ const paths = {
   more: "M5 12h.1M12 12h.1M19 12h.1",
   Settings:
     "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  flip: "M3 10a7 7 0 0 1 7-5h10m-3.5-3.5L20 5l-3.5 3.5M21 14a7 7 0 0 1-7 5H4m3.5-3.5L4 19l3.5 3.5",
   heart: "M12 21L3 12C-2 5 7 0 12 7C17 0 26 5 21 12Z",
   plus: "M12 4v16M4 12h16",
   check: "M4 12l5 5L20 6",
@@ -1030,10 +1031,11 @@ function rearPicture(piece) {
 function flipControl(ids) {
   if (!ids.some(id => item(id).backPhoto || (demo && sampleBack(item(id))))) return "";
   let back = false;
-  return btn("↻ Back", () => {
+  return btn(icon("flip"), () => {
     back = !back;
     const control = document.querySelector(".look .flipView");
-    control.textContent = back ? "↻ Front" : "↻ Back";
+    control.classList.toggle("showingBack", back);
+    control.setAttribute("aria-label", back ? "Show outfit front" : "Show outfit back");
     const grid = control.closest(".look").querySelector(".flat");
     grid.querySelectorAll("button").forEach(button => {
       const piece = item(button.dataset.piece);
@@ -1046,7 +1048,7 @@ function flipControl(ids) {
           {duration:220, easing:"ease-out"},
         );
     });
-  }, "plain flipView");
+  }, "plain flipView", "Show outfit back");
 }
 function flatlay(ids) {
   let display = [...ids].sort(

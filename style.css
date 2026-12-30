@@ -2076,12 +2076,21 @@ dialog::backdrop {
 
 #rearPreview:empty, #rear small:empty { display: none; }
 .look .plain.flipView {
-  width: auto;
-  white-space: nowrap;
-  padding: 0 8px;
-  font-size: 13px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.flipView svg { width: 21px; height: 21px; }
+.look .flipView.showingBack {
+  color: var(--active);
+  background: radial-gradient(circle, color-mix(in srgb, currentColor 11%, transparent) 52%, transparent 55%);
+}
+.flipView.showingBack svg { transform: rotateY(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .flipView svg { transition: transform 240ms ease; }
 }
 .flat button { position: relative; }
 .frontTag {
