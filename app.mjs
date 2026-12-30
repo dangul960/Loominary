@@ -1590,7 +1590,6 @@ const fabrics = [
   "Not sure",
   "Cashmere",
   "Cotton",
-  "Cotton jersey",
   "Denim",
   "Fleece",
   "Knit",
@@ -1606,7 +1605,6 @@ const fabrics = [
   "Twill",
   "Wool",
   "Wool blend",
-  "Woven cotton",
   "Woven fabric",
 ];
 const customChoice = "__custom__";

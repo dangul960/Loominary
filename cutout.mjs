@@ -166,13 +166,13 @@ function recognize(weights, out, left, top, dw, dh) {
 }
 // Editable defaults, not measured fabric composition or weatherproofing.
 const presets = {
-  tee: [76, "Cotton jersey", 1],
+  tee: [76, "Cotton", 1],
   trousers: [49, "Twill", 2],
   sweater: [23, "Knit", 1],
   dress: [65, "Woven fabric", 2],
   coat: [12, "Wool blend", 2],
   sandals: [90, "", 1],
-  shirt: [58, "Woven cotton", 2],
+  shirt: [58, "Cotton", 2],
   sneakers: [null, "Mesh", 1],
   bag: [null, "", 1],
   boots: [24, "Leather", 2],

@@ -126,6 +126,16 @@ export function migrate(o) {
     )
   )
     throw Error("Invalid profile fields");
+  // Retired fabric choices are now plain cotton, including in saved history.
+  const cotton = (v) =>
+    typeof v === "string" && /^\s*(cotton jersey|woven cotton)\s*$/i.test(v)
+      ? "Cotton"
+      : v;
+  for (const i of o.items)
+    if (i.material != null) i.material = cotton(i.material);
+  for (const entry of [...o.logs, ...o.feedback])
+    for (const set of [entry.features, entry.before])
+      if (set?.Material) set.Material = set.Material.map(cotton);
   return o;
 }
 export const thermal = (e) => ["Hot", "Cold", "Comfortable"].includes(e.reason);

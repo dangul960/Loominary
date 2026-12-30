@@ -29,7 +29,7 @@ const wardrobe = [
     true,
     true,
   ],
-  ["White tee", "Top", "White", "Cotton jersey", 1, 82],
+  ["White tee", "Top", "White", "Cotton", 1, 82],
   ["Forest polo", "Top", "Forest green", "Cotton piqué", 2, 73],
   [
     "Heather hoodie",

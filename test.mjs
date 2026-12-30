@@ -939,3 +939,24 @@ test("Any and Gym dress codes and unsure fabric", () => {
   );
   assert(exercise[0].ids.includes("gym"));
 });
+test("retired cotton fabrics become plain cotton", () => {
+  const data = migrate({
+    ...fresh(),
+    items: [
+      g("a", "Top", 1, { material: "Cotton jersey" }),
+      g("b", "Top", 1, { material: "Woven cotton" }),
+      g("c", "Top", 1, { material: "Wool" }),
+    ],
+    logs: [
+      {
+        id: "l",
+        date: day(),
+        kind: "Worn",
+        ids: ["a"],
+        features: { Material: ["Cotton jersey"] },
+      },
+    ],
+  });
+  assert.deepEqual(data.items.map((i) => i.material), ["Cotton", "Cotton", "Wool"]);
+  assert.deepEqual(data.logs[0].features.Material, ["Cotton"]);
+});
