@@ -556,16 +556,7 @@ function locationSheet(issue = "") {
     "Search",
   );
 }
-const style = [
-    "Any",
-    "Classic",
-    "Sport",
-    "Minimal",
-    "Street",
-    "Business",
-    "Relaxed",
-  ],
-  forms = [
+const forms = [
     [1, "Casual"],
     [2, "Smart"],
     [3, "Formal"],
@@ -612,7 +603,7 @@ function adjust(which) {
     which,
     fields(
       basics,
-      sel("Style level", "form", c.form, [[0, "By occasion"], ...forms]),
+      sel("Formality", "form", c.form, [[0, "By occasion"], ...forms]),
       sel("Minimum dress code", "code", c.code, [[0, "None"], ...forms]),
     ) +
       "<details><summary>Timing & restrictions</summary>" +
@@ -660,12 +651,30 @@ function adjust(which) {
     "Apply",
   );
 }
-function samplePicture(tile, rear = false) {
+function sampleCell(tile, rear) {
   const extra = tile >= 9,
     size = extra ? 4 : 3,
     index = extra ? tile - 9 : tile;
-  const pos = (n) => (100 * n) / (size - 1) + "%";
+
   const image = (extra ? "collection" : "closet") + (rear ? "-back.webp" : ".webp");
+  return { image, size, index };
+}
+async function sampleBlob(tile, rear, asUrl = false) {
+  const { image, size, index } = sampleCell(tile, rear);
+  const img = new Image();
+  img.src = image;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  const width = img.width / size;
+  canvas.width = canvas.height = Math.round(width);
+  canvas.getContext("2d").drawImage(img, index % size * width,
+    Math.floor(index / size) * width, width, width, 0, 0, canvas.width, canvas.height);
+  if (asUrl) return canvas.toDataURL("image/jpeg", 0.91);
+  return new Promise(resolve => canvas.toBlob(resolve));
+}
+function samplePicture(tile, rear = false) {
+  const { image, size, index } = sampleCell(tile, rear);
+  const pos = (n) => (100 * n) / (size - 1) + "%";
   return (
     '<div class="demo" style="background-image:url(' +
     image +
@@ -1081,7 +1090,7 @@ function flatlay(ids) {
 function card(r, c, w, undo) {
   const saved = s.logs.find((l) => l.kind === "Saved" && key(l.ids) === r.k);
   const label =
-    r.notice || (change?.reason === "Style" ? "New style" : "Your outfit");
+    r.notice || (change?.reason === "Style" ? "New combination" : "Your outfit");
   return (
     '<article class="look" id="deck" tabindex="0" aria-label="Recommended outfit. Left for too cold, right for too hot, down for not my style.">' +
     '<div class="row"><h2>' +
@@ -1599,9 +1608,9 @@ function edit(i = { type: "" }, queue = []) {
     failed = false;
   sheet(
     i.id ? "Edit piece" : "Add clothes",
-    '<div class="mini" id="preview">' +
+    '<button type="button" class="mini photoZoom" aria-label="Enlarge front photo" id="preview">' +
       pic(i) +
-      '</div><div class="line capture">' +
+      '</button><div class="line capture">' +
       btn(
         icon("camera") + "Camera",
         () => el.camera.click(),
@@ -1618,24 +1627,9 @@ function edit(i = { type: "" }, queue = []) {
       '<input hidden type="file" id="photos" accept="image/*" ' +
       (i.id ? "" : "multiple") +
       '></div><small>Lay one piece flat on a contrasting surface.</small><p role="status" id="cutStatus"></p><div class="line">' +
-      (i.photo
-        ? btn(
-            "Reprocess photo",
-            async () => {
-              start([await (await fetch(i.photo)).blob()]);
-            },
-            "plain",
-          )
-        : "") +
+      '<button type="button" id="refine" hidden>Edit front photo</button>' +
       '<button type="button" id="cancelCut" hidden>Discard new photo</button></div>' +
-      '<details hidden id="refine"><summary>Refine cutout</summary><small>Slide to adjust edges. Brush to erase background or restore missing fabric. Adjusting edges resets brush edits.</small>' +
-      input("Edge trim", "trim", 50, "range", "min=12 max=88") +
-      fields(
-        sel("Brush", "mode", "Erase", ["Erase", "Restore"]),
-        input("Brush size", "size", 18, "range", "min=3 max=55"),
-      ) +
-      '<canvas aria-label="Brush over the cutout" id="brush"></canvas><button type="button" id="resetCut">Reset cutout</button></details>' +
-      '<details id="rear"><summary></summary><div id="rearPreview" class="mini"></div>' +
+      '<details id="rear"><summary></summary><button type="button" class="mini photoZoom" aria-label="Enlarge back photo" id="rearPreview"></button><button type="button" id="editRear" hidden>Edit back photo</button>' +
       '<div class="line capture">' +
       btn(icon("camera")+"Camera", () => el.rearCamera.click(), "", "Take back photo") +
       btn(icon("photos")+"Photos", () => el.rearFile.click(), "", "Choose back photo") +
@@ -1676,17 +1670,7 @@ function edit(i = { type: "" }, queue = []) {
           ...forms,
         ]),
       ) +
-      fields(
-        garmentChoice("Style", "style", i.style, style.slice(1)),
-        garmentChoice("Fabric", "material", i.material, fabrics),
-      ) +
-      input(
-        "Custom style",
-        "customStyle",
-        i.style || "",
-        "text",
-        'maxlength="60" placeholder="Enter style"',
-      ) +
+      garmentChoice("Fabric", "material", i.material, fabrics) +
       input(
         "Custom fabric",
         "customFabric",
@@ -1735,15 +1719,9 @@ function edit(i = { type: "" }, queue = []) {
         throw Error("Add a front photo to pair with the back photo, or remove the back photo.");
       if (!o.type) throw Error("Choose a garment category.");
       o.color = o.color.trim();
-      if (o.style === customChoice) o.style = o.customStyle;
       if (o.material === customChoice) o.material = o.customFabric;
-      delete o.customStyle;
       delete o.customFabric;
       o.material = o.material.trim();
-      o.style = o.style.trim();
-      o.style =
-        style.find((value) => value.toLowerCase() === o.style.toLowerCase()) ??
-        o.style;
       o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
       const specific = o.weatherMode === "specific";
       if (
@@ -1806,18 +1784,124 @@ function edit(i = { type: "" }, queue = []) {
     refine = form.querySelector("#refine"),
     submit = form.querySelector("button:not([type])"),
     cancel = form.querySelector("#cancelCut");
+  let frontCut, rearCut;
   const rear = form.querySelector("#rear");
+  async function enlarge(back) {
+    if (processing || backBusy) return;
+    let cut = back ? rearCut : frontCut;
+    const photo = back ? backPhoto : src;
+    if (!cut && !photo && !(demo && Number.isInteger(i.tile))) return;
+    const editor = document.createElement("dialog");
+    editor.className = "cutEditor";
+    editor.setAttribute("aria-label", back ? "Edit back photo" : "Edit front photo");
+    editor.innerHTML = `
+      <div class="row"><button class="plain" id="abort">Cancel</button>
+      <strong>${back ? "Back" : "Front"} photo</strong><button class="primary" id="apply" disabled>Done</button></div>
+      <div class="cutStage"><canvas id="brush" aria-label="Edit garment edges"></canvas></div>
+      <small role="status">Preparing photo…</small>
+      <fieldset disabled>
+        <div class="row"><select aria-label="Tool"><option>Erase</option><option>Restore</option><option>Pan</option></select>
+        <button id="zoom">2×</button><button id="resetCut">Reset</button></div>
+        <label>Brush size<input id="size" type="range" min="3" max="55" value="18"></label>
+        <label>Edge trim<input id="trim" type="range" min="12" max="88" value="50"></label>
+      </fieldset>`;
+    document.body.append(editor);
+    const find = selector => editor.querySelector(selector);
+    const canvas = find("canvas"), stage = find(".cutStage"), mode = find("select"),
+      trim = find("#trim"), note = find("small"), apply = find("#apply");
+    let rollback;
+    editor.onclose = () => {
+      rollback?.();
+      editor.remove();
+    };
+    find("#abort").onclick = () => editor.close();
+    editor.showModal();
+    try {
+      if (!cut) {
+        const file = photo ? await (await fetch(photo)).blob() : await sampleBlob(i.tile, back);
+        cut = await isolate(file);
+      }
+      if (!editor.open) return;
+      rollback = cut.checkpoint();
+      trim.value = cut.edge ?? 50;
+      const draw = cut.refine(canvas, mode, find("#size"), () => {
+        note.textContent = "";
+      });
+      const zoom = find("#zoom");
+      let scale = 1;
+      function fit() {
+        const ratio = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+        canvas.style.width = Math.floor(canvas.width * ratio * scale) + "px";
+        canvas.style.height = Math.floor(canvas.height * ratio * scale) + "px";
+      }
+      fit();
+      zoom.onclick = () => {
+        scale = scale === 1 ? 2 : 1;
+        zoom.textContent = scale === 1 ? "2×" : "1×";
+        fit();
+        stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
+        stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
+        note.textContent = scale === 2 ? "Choose Pan to move around." : "";
+      };
+      mode.onchange = () => canvas.style.touchAction = mode.value === "Pan" ? "auto" : "none";
+      trim.oninput = () => {
+        cut.adjust(+trim.value);
+        draw();
+      };
+      find("#resetCut").onclick = () => {
+        trim.value = 50;
+        trim.oninput();
+      };
+      note.textContent = "Adjusting edges resets brush edits.";
+      apply.disabled = find("fieldset").disabled = false;
+      apply.onclick = async () => {
+        try {
+          const result = cut.render();
+          cut.edge = +trim.value;
+          if (back) {
+            rearCut = cut;
+            backPhoto = result.src;
+            showRear();
+          } else {
+            if (!src && demo && sampleBack({...i, backPhoto})) {
+              // Retain the matching sample rear when refining its original front.
+              const paired = await sampleBlob(i.tile, true, true);
+              if (!editor.open) return;
+              backPhoto = paired;
+            }
+            frontCut = cut;
+            src = result.src;
+            preview.innerHTML = pic({photo: src, cutout: true});
+            state("Front photo updated");
+          }
+          rollback = null;
+          editor.close();
+        } catch (err) {
+          note.textContent = err.message;
+        }
+      };
+    } catch (err) {
+      note.textContent = err.message;
+    }
+  }
+  refine.onclick = preview.onclick = () => enlarge(false);
+  el.editRear.onclick = el.rearPreview.onclick = () => enlarge(true);
   function showRear(message = "") {
     const preview = rearPicture({ ...i, photo: src, backPhoto });
     rear.querySelector("summary").textContent = backBusy ? "Processing back photo…" :
       preview ? "Back photo · Added" : "Add back photo (optional)";
     rear.querySelector("#rearPreview").innerHTML = preview;
     rear.querySelector("small").textContent = message;
-    el.removeRear.hidden = !preview;
+    el.rearPreview.hidden = !preview;
+    el.editRear.hidden = !preview && !rearCut;
+    el.removeRear.hidden = !preview && !rearCut;
+    refine.hidden = !frontCut && !src && !(demo && Number.isInteger(i.tile));
+    form.querySelector("#preview").disabled = processing || refine.hidden;
     rear.querySelectorAll("button").forEach(b => b.disabled = backBusy);
     submit.disabled = processing || failed || backBusy;
   }
   el.removeRear.onclick = () => {
+    rearCut = null;
     backPhoto = null;
     showRear();
   };
@@ -1830,7 +1914,9 @@ function edit(i = { type: "" }, queue = []) {
     let message = "";
     try {
       const cut = await isolate(file);
-      backPhoto = cut.render().src;
+      const result = cut.render();
+      rearCut = cut;
+      backPhoto = result.src;
     } catch {
       message = "Couldn’t isolate the back. Try a photo against a contrasting background.";
     } finally {
@@ -1841,7 +1927,6 @@ function edit(i = { type: "" }, queue = []) {
   showRear();
   const category = el.namedItem("type");
   for (const [key, customKey] of [
-    ["style", "customStyle"],
     ["material", "customFabric"],
   ]) {
     const choice = el.namedItem(key),
@@ -1861,7 +1946,6 @@ function edit(i = { type: "" }, queue = []) {
     "name",
     "color",
     "type",
-    "style",
     "material",
     "formOverride",
     "weatherMode",
@@ -1909,11 +1993,12 @@ function edit(i = { type: "" }, queue = []) {
   cancel.onclick = () => {
     version++;
     files = [];
+    frontCut = null;
     src = i.photo;
     suggestion = null;
     applyHints();
     preview.innerHTML = pic(i);
-    refine.hidden = cancel.hidden = true;
+    cancel.hidden = true;
     el.photos.value = el.camera.value = "";
     state("");
   };
@@ -1922,7 +2007,7 @@ function edit(i = { type: "" }, queue = []) {
     files = batch;
     const id = ++version;
     refine.hidden = true;
-    refine.open = false;
+    frontCut = null;
     cancel.hidden = false;
     preview.innerHTML =
       '<div class="pic pending">' + icon("Wardrobe") + "</div>";
@@ -1955,22 +2040,7 @@ function edit(i = { type: "" }, queue = []) {
           state(err.message, false, true);
         }
       }
-      el.trim.value = 50;
-      let draw = cut.refine(
-        form.querySelector("#brush"),
-        el.mode,
-        el.size,
-        finish,
-      );
-      el.trim.onchange = () => {
-        cut.adjust(+el.trim.value);
-        draw();
-        finish();
-      };
-      form.querySelector("#resetCut").onclick = () => {
-        el.trim.value = 50;
-        el.trim.onchange();
-      };
+      frontCut = cut;
       refine.hidden = false;
       finish();
     } catch (err) {
@@ -2143,7 +2213,7 @@ function tiles() {
   let list = s.items.filter(
     (i) =>
       (filter === "All" || i.type === filter) &&
-      [i.name, i.sub, i.color, i.style, i.material]
+      [i.name, i.sub, i.color, i.material]
         .join(" ")
         .toLowerCase()
         .includes(search.toLowerCase()),
@@ -2440,7 +2510,7 @@ function personalSummary(m, c, w) {
     .filter(([key]) => key.startsWith(prefix))
     .map(([key, value]) => [key.slice(prefix.length), value])
     .filter(
-      ([k, v]) => /^(Style|Color|Fit|Pattern) /.test(k) && Math.abs(v) > 0.15,
+      ([k, v]) => /^(Material|Color|Fit|Pattern|Formality) /.test(k) && Math.abs(v) > 0.15,
     )
     .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
     .slice(0, 4);
@@ -2611,7 +2681,7 @@ function insights() {
       () => {
         if (
           confirm(
-            "Reset ratings and learned style signals? Your wear history stays intact.",
+            "Reset ratings and learned preferences? Your wear history stays intact.",
           )
         )
           return save((x) => {
@@ -2778,7 +2848,6 @@ function settings() {
               [0, "Balanced"],
               [1, "Cold"],
             ]) +
-            sel("Usual style", "style", p.style, style) +
             input(
               "Rotation window (days)",
               "rotation",

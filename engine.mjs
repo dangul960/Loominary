@@ -27,7 +27,7 @@ export function fresh() {
     logs: [],
     feedback: [],
     views: [],
-    prefs: { unit: "F", rotation: 5, bias: 0, style: "Any" },
+    prefs: { unit: "F", rotation: 5, bias: 0 },
     contexts: {},
   };
 }
@@ -60,7 +60,7 @@ export function migrate(o) {
         !Number.isFinite(+i.heat) ||
         (i.weatherMode === "specific" &&
           (!Number.isFinite(+i.season) || i.season < 0 || i.season > 100)) ||
-        ["color", "style", "material", "pattern", "fit"].some(
+        ["color", "material", "pattern", "fit"].some(
           (k) => i[k] != null && typeof i[k] !== "string",
         ) ||
         (i.photo && !/^data:image\/(jpeg|webp|png);base64,/.test(i.photo)),
@@ -141,8 +141,8 @@ const band = (t) =>
           : "warm";
 const trait = (field, value) =>
   field + " " + String(value).trim().toLowerCase();
-const traits = ["Color", "Style", "Pattern", "Formality", "Fit", "Material"];
-// Supply usable style defaults without requiring a garment questionnaire.
+const traits = ["Color", "Pattern", "Formality", "Fit", "Material"];
+// Supply usable formality defaults without requiring a garment questionnaire.
 export function garmentTraits(i) {
   const name = i.name || "";
   const sport =
@@ -155,28 +155,16 @@ export function garmentTraits(i) {
     /\b(chinos?|oxford|loafers?|dress shirt|button[- ]down|blazer|slacks|trousers|polo)\b/i.test(
       name,
     );
-  const style =
-    i.style && i.style !== "Any"
-      ? i.style
-      : sport
-        ? "Sport"
-        : formal
-          ? "Business"
-          : smart
-            ? "Classic"
-            : /hoodie|sweatpants/i.test(name)
-              ? "Relaxed"
-              : "Any";
   const form =
     i.formOverride ||
     (+i.form > 1
       ? +i.form
       : formal
         ? 3
-        : smart || style === "Business"
+        : smart
           ? 2
           : 1);
-  return { ...i, form: +form, style };
+  return { ...i, form: +form, sport };
 }
 export function describe(items) {
   items = items.map(garmentTraits);
@@ -227,7 +215,7 @@ export function learn(events, logs = []) {
   }
   function features(e, w, field) {
     for (let [k, list] of Object.entries(e.features || {})) {
-      if (field && k !== field) continue;
+      if (!traits.includes(k) || (field && k !== field)) continue;
       for (let v of new Set(
         list.filter((a) => a && a !== "Any").map((v) => trait(k, v)),
       )) {
@@ -505,7 +493,6 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
                 i.material,
                 i.color,
                 i.second,
-                i.style,
                 i.pattern,
                 i.fit,
               ]
@@ -576,8 +563,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
           }, 0),
           1.6,
         ) +
-        (p.style !== "Any" && p.style === i.style ? 0.65 : 0) +
-        (c.activity === "Exercise" && i.style === "Sport" ? 1.6 : 0) -
+        (c.activity === "Exercise" && i.sport ? 1.6 : 0) -
         Math.abs(+i.form - preferredForm) * (basic ? 0.2 : 0.8) -
         (recent.get(i.id) || 0) * (basic ? 0.28 : 1.4) -
         Math.min(2, range * 0.09) +
@@ -696,8 +682,8 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
     if (a.filter((i) => i.fit === "Oversized").length > 1) v -= 0.5;
     v -=
       err * (c.tune === "Comfort" ? 5 : 3) +
-      (a.some((i) => i.style === "Sport") &&
-      a.some((i) => i.style === "Business" || i.form >= 3)
+      (a.some((i) => i.sport) &&
+      a.some((i) => i.form >= 3)
         ? 1.15
         : 0) +
       Math.max(0, patterns - 1) * 1.2 +

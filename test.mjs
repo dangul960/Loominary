@@ -130,12 +130,12 @@ test("simulated warm and cold users vs fixed baseline", () => {
   }
 });
 import { describe, offset } from "./engine.mjs";
-test("style generalizes to unworn items and unlearning restores baseline", () => {
+test("fabric preference generalizes to unworn items and unlearning restores baseline", () => {
   let a = {
     ...fresh(),
     items: [
-      g("first", "Top", 1, { style: "Sport" }),
-      g("second", "Top", 1, { style: "Classic" }),
+      g("first", "Top", 1, { material: "Mesh" }),
+      g("second", "Top", 1, { material: "Wool" }),
       g("pants", "Bottom", 1),
     ],
   };
@@ -143,7 +143,7 @@ test("style generalizes to unworn items and unlearning restores baseline", () =>
     reason: "Like",
     ids: ["old"],
     worn: true,
-    features: describe([{ style: "Classic" }]),
+    features: describe([{ material: "Wool" }]),
     activity: "Office",
   };
   assert(best(18, a).ids.includes("first"));
@@ -663,7 +663,7 @@ test("the demo uses complete editable pieces and the same warmth calculation", (
   assert.equal(profile.items.length, 25);
   assert.equal(new Set(profile.items.map((i) => i.tile)).size, 25);
   for (const i of profile.items) {
-    assert(i.name && i.material && i.color && i.style && i.formOverride);
+    assert(i.name && i.material && i.color && i.formOverride);
     assert(["Yes", "No"].includes(i.water) && ["Yes", "No"].includes(i.wind));
     assert(
       i.weatherMode === "any"
@@ -794,4 +794,24 @@ test("sample outfits mix back views and front-only pieces without overriding edi
   assert.equal(sampleBack({ ...piece, backPhoto: null }), false);
   assert.equal(sampleBack({ ...piece, backPhoto: "custom" }), false);
   assert.equal(sampleBack({ ...piece, id: "personal" }), false);
+});
+
+test("legacy Style labels are inert while rejection learns fabric, color and pairings", () => {
+  const outfit = [
+    g("a", "Top", 1, { material: "Linen", color: "Blue", style: "Classic" }),
+    g("b", "Bottom", 1, { color: "Tan" }),
+  ];
+  assert.equal(describe(outfit).Style, undefined);
+  const weights = learn([{
+    reason: "Style", swipe: true, ids: ["a", "b"], coreIds: ["a", "b"],
+    features: { ...describe(outfit), Style: ["Classic"] },
+  }]);
+  assert.equal(weights["Style classic"], undefined);
+  for (const key of ["Material linen", "Color blue", "match a|b", "item a"])
+    assert(weights[key] < 0, key);
+  const profile = { ...fresh(), items: outfit };
+  const baseline = best(18, profile).v;
+  profile.prefs.style = "Classic";
+  assert.equal(best(18, profile).v, baseline);
+  assert.equal("style" in photoDefaults({ type: "Top" }, "Blue"), false);
 });

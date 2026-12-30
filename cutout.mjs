@@ -166,39 +166,38 @@ function recognize(weights, out, left, top, dw, dh) {
 }
 // Editable defaults, not measured fabric composition or weatherproofing.
 const presets = {
-  tee: [76, "Relaxed", "Cotton jersey", 1],
-  trousers: [49, "Classic", "Twill", 2],
-  sweater: [23, "Relaxed", "Knit", 1],
-  dress: [65, "Classic", "Woven fabric", 2],
-  coat: [12, "Classic", "Wool blend", 2],
-  sandals: [90, "Relaxed", "", 1],
-  shirt: [58, "Classic", "Woven cotton", 2],
-  sneakers: [null, "Sport", "Mesh", 1],
-  bag: [null, "Minimal", "", 1],
-  boots: [24, "Classic", "Leather", 2],
-  Top: [55, "Relaxed", "", 1],
-  Bottom: [null, "Classic", "", 1],
-  Dress: [65, "Classic", "", 2],
-  Midlayer: [35, "Relaxed", "Knit", 1],
-  Coat: [20, "Classic", "", 2],
-  Shoes: [null, "Minimal", "", 1],
-  Hat: [null, "Relaxed", "", 1],
-  Scarf: [20, "Classic", "Knit", 1],
-  Gloves: [15, "Minimal", "", 1],
-  Belt: [null, "Classic", "", 2],
-  Accessory: [null, "Minimal", "", 1],
+  tee: [76, "Cotton jersey", 1],
+  trousers: [49, "Twill", 2],
+  sweater: [23, "Knit", 1],
+  dress: [65, "Woven fabric", 2],
+  coat: [12, "Wool blend", 2],
+  sandals: [90, "", 1],
+  shirt: [58, "Woven cotton", 2],
+  sneakers: [null, "Mesh", 1],
+  bag: [null, "", 1],
+  boots: [24, "Leather", 2],
+  Top: [55, "", 1],
+  Bottom: [null, "", 1],
+  Dress: [65, "", 2],
+  Midlayer: [35, "Knit", 1],
+  Coat: [20, "", 2],
+  Shoes: [null, "", 1],
+  Hat: [null, "", 1],
+  Scarf: [20, "Knit", 1],
+  Gloves: [15, "", 1],
+  Belt: [null, "", 2],
+  Accessory: [null, "", 1],
 };
 export function photoDefaults(guess, color, category = guess.type) {
   const label =
     category === guess.type && guess.confidence >= 0.5 && guess.name
       ? guess.name
       : category;
-  const [season, style, material, level] = presets[label] || presets.Accessory;
+  const [season, material, level] = presets[label] || presets.Accessory;
   return {
     name: [color.trim(), label.toLowerCase()].filter(Boolean).join(" "),
     type: category,
     color,
-    style,
     material,
     formOverride: String(level),
     weatherMode: season == null ? "any" : "specific",
@@ -418,7 +417,7 @@ export async function isolate(file) {
       draw();
       let prev;
       function paint(e) {
-        if (!prev) return;
+        if (!prev || !e.isPrimary) return;
         let rect = canvas.getBoundingClientRect(),
           x = ((e.clientX - rect.left) * w) / rect.width,
           y = ((e.clientY - rect.top) * h) / rect.height;
@@ -439,6 +438,7 @@ export async function isolate(file) {
         draw();
       }
       canvas.onpointerdown = (e) => {
+        if (mode.value === "Pan" || !e.isPrimary) return;
         canvas.setPointerCapture(e.pointerId);
         prev = {};
         paint(e);
@@ -451,7 +451,11 @@ export async function isolate(file) {
       return draw;
     }
     adjust(50);
-    return { adjust, render, refine };
+    function checkpoint() {
+      const before = mask.getImageData(0, 0, w, h);
+      return () => mask.putImageData(before, 0, 0);
+    }
+    return { adjust, render, refine, checkpoint };
   } finally {
     URL.revokeObjectURL(url);
   }

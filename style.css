@@ -2104,3 +2104,55 @@ dialog::backdrop {
   font-size: 11px;
   padding: 2px 7px;
 }
+
+dialog .photoZoom {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  cursor: zoom-in;
+}
+#rearPreview .pic { background: white; }
+#editRear, #refine { display: block; margin: 8px auto; }
+dialog.cutEditor[open] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100vw, 860px);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: auto;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
+  border: none;
+  border-radius: 0;
+}
+.cutStage {
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: 100%;
+  flex: 1;
+  min-height: 160px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--line);
+  border-radius: 14px;
+}
+.cutEditor #brush {
+  box-sizing: border-box;
+  margin: auto;
+  max-width: none;
+  max-height: none;
+}
+.cutEditor fieldset { margin: 0; padding: 0; border: none; }
+.cutEditor select { width: auto; flex: 1; }
+.cutEditor label {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  align-items: center;
+  margin: 4px 0;
+}
+.cutEditor input { min-width: 0; margin: 0; }
+.cutEditor small { min-height: 20px; text-align: center; }
