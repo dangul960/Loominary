@@ -144,8 +144,10 @@ export function sampleProfile(saved) {
 }
 
 // null records an explicit removal. Older demo saves have no backPhoto field.
+const frontOnly = new Set([0, 9, 10, 23, 24]);
+
 export function sampleBack(piece) {
-  return piece.backPhoto === undefined && !piece.photo &&
+  return !frontOnly.has(piece.tile) && piece.backPhoto === undefined && !piece.photo &&
     Number.isInteger(piece.tile) && piece.tile >= 0 && piece.tile < wardrobe.length &&
     piece.id === "g" + piece.tile;
 }

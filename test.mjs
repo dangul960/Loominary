@@ -784,10 +784,12 @@ test("a photo has editable defaults including dress code and weather", () => {
   assert.notEqual(changed.material, result.material);
 });
 
-test("every sample outfit has back views without overriding edits", () => {
+test("sample outfits mix back views and front-only pieces without overriding edits", () => {
   const state = migrate(JSON.parse(JSON.stringify(sampleProfile())));
-  assert.equal(state.items.filter(sampleBack).length, 25);
-  const piece = state.items[0];
+  assert.equal(state.items.filter(sampleBack).length, 20);
+  assert.equal(sampleBack(state.items[9]), false);
+  assert.equal(sampleBack(state.items[8]), true);
+  const piece = state.items[8];
   assert.equal(sampleBack({ ...piece, photo: "replacement" }), false);
   assert.equal(sampleBack({ ...piece, backPhoto: null }), false);
   assert.equal(sampleBack({ ...piece, backPhoto: "custom" }), false);
