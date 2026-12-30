@@ -15,6 +15,7 @@ import {
   nearestCity,
   describe,
   offset,
+  similarItems,
   thermal,
   weather,
 } from "./engine.mjs";
@@ -1586,6 +1587,7 @@ async function deletePieces(ids) {
   );
 }
 const fabrics = [
+  "Not sure",
   "Cashmere",
   "Cotton",
   "Cotton jersey",
@@ -1798,6 +1800,8 @@ function edit(i = { type: "" }, queue = []) {
         sel("Dress code", "formOverride", i.formOverride || "", [
           ["", "Automatic"],
           ...forms,
+          ["any", "Any"],
+          ["gym", "Gym"],
         ]),
       ) +
       garmentChoice("Fabric", "material", i.material, fabrics) +
@@ -1825,6 +1829,7 @@ function edit(i = { type: "" }, queue = []) {
         )
         .join("") +
       "</div>" +
+      (i.id ? "" : '<div id="similar" role="status" hidden></div>') +
       (i.id
         ? btn(
             "Build around this piece",
@@ -1854,14 +1859,16 @@ function edit(i = { type: "" }, queue = []) {
       o.material = o.material.trim();
       o.name = o.name.trim() || [o.color, o.type].filter(Boolean).join(" ");
       const specific = o.weatherMode === "specific";
+      // Editing only warns about a repeated name or photo.
+      const match = similarItems(
+        { ...o, id: i.id, photo: src, ...(i.id && { color: "" }) },
+        s.items,
+      )[0];
       if (
-        s.items.some(
-          (a) =>
-            a.id !== i.id &&
-            (a.name.toLowerCase() === o.name.toLowerCase() ||
-              (src && src === a.photo)),
-        ) &&
-        !confirm("Possible duplicate. Save anyway?")
+        match &&
+        !confirm(
+          "Possible duplicate of “" + match.name + "”. Save anyway?",
+        )
       )
         return;
       delete o.trim;
@@ -2265,7 +2272,40 @@ function edit(i = { type: "" }, queue = []) {
       } else el.namedItem(key).value = values[key];
     }
     showScale();
+    showSimilar();
   }
+  function showSimilar() {
+    const box = form.querySelector("#similar");
+    if (!box) return;
+    const type = category.value,
+      color = el.color.value.trim(),
+      material = el.material.value;
+    const matches = similarItems(
+      {
+        type,
+        color,
+        material: material === customChoice ? el.customFabric.value : material,
+        name: el.name.value,
+        photo: src,
+      },
+      s.items,
+    );
+    box.hidden = !matches.length;
+    box.innerHTML = matches.length
+      ? "<p>You may already own this</p><ul>" +
+        matches
+          .slice(0, 3)
+          .map((a) => "<li>" + pic(a) + "<span>" + esc(a.name) + "</span></li>")
+          .join("") +
+        "</ul>" +
+        (matches.length > 3
+          ? "<small>And " + (matches.length - 3) + " more</small>"
+          : "")
+      : "";
+  }
+  form.addEventListener("input", showSimilar);
+  form.addEventListener("change", showSimilar);
+  showSimilar();
   function state(text, loading = false, error = false) {
     processing = loading;
     failed = error;

@@ -143,9 +143,38 @@ const trait = (field, value) =>
   field + " " + String(value).trim().toLowerCase();
 const traits = ["Color", "Pattern", "Formality", "Fit", "Material"];
 // Supply usable formality defaults without requiring a garment questionnaire.
+const plain = (v) =>
+  String(v || "")
+    .trim()
+    .toLowerCase()
+    .replace(/grey/g, "gray")
+    .replace(/^navy blue$/, "navy");
+// "Not sure" tells us nothing, so it never counts as a match or a difference.
+const known = (v) => (plain(v) === "not sure" ? "" : plain(v));
+// Pieces a new item may duplicate: the same photo or name, or the same
+// category and color with no conflicting fabric or pattern.
+export function similarItems(item, items) {
+  const name = plain(item.name),
+    color = plain(item.color);
+  return items.filter(
+    (a) =>
+      a.id !== item.id &&
+      ((item.photo && a.photo === item.photo) ||
+        (name && plain(a.name) === name) ||
+        (color &&
+          a.type === item.type &&
+          plain(a.color) === color &&
+          ["material", "pattern"].every((k) => {
+            const mine = known(item[k]),
+              theirs = known(a[k]);
+            return !mine || !theirs || mine === theirs;
+          }))),
+  );
+}
 export function garmentTraits(i) {
   const name = i.name || "";
   const sport =
+    i.formOverride === "gym" ||
     /\b(gym|running|training|workout|athletic|yoga|track|sport|joggers?|leggings?)\b/i.test(
       name,
     );
@@ -156,7 +185,8 @@ export function garmentTraits(i) {
       name,
     );
   const form =
-    i.formOverride ||
+    // "any" becomes 0: no formality of its own. Gym clothes are casual.
+    (i.formOverride === "any" ? "0" : i.formOverride === "gym" ? "1" : i.formOverride) ||
     (+i.form > 1
       ? +i.form
       : formal
@@ -173,7 +203,7 @@ export function describe(items) {
       k,
       items
         .map((i) => i[k === "Formality" ? "form" : k.toLowerCase()])
-        .filter((v) => v && v !== "Any"),
+        .filter((v) => v && v !== "Any" && v !== "Not sure"),
     ]),
   );
 }
@@ -503,6 +533,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
           )) &&
       (!+c.code ||
         !["Top", "Bottom", "Dress", "Shoes"].includes(i.type) ||
+        !i.form ||
         +i.form >= +c.code),
   );
   if (locks.some((id) => !active.some((i) => i.id === id))) return [];
@@ -565,7 +596,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
           1.6,
         ) +
         (c.activity === "Exercise" && i.sport ? 1.6 : 0) -
-        Math.abs(+i.form - preferredForm) * (basic ? 0.2 : 0.8) -
+        (i.form ? Math.abs(i.form - preferredForm) * (basic ? 0.2 : 0.8) : 0) -
         (recent.get(i.id) || 0) * (basic ? 0.28 : 1.4) -
         Math.min(2, range * 0.09) +
         (!rotation || previouslyWorn.has(i.id) ? 0 : 0.14),
@@ -637,7 +668,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       total += heat(i);
       if (!removable(i)) base += heat(i);
       v += score.get(i);
-      forms.push(+i.form);
+      if (i.form) forms.push(+i.form);
       patterns += !!i.pattern && i.pattern !== "Solid";
       for (const tone of palette.get(i)) colors.add(tone);
       if (i.type === "Shoes") boots = i.water === "Yes";
@@ -688,7 +719,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
         ? 1.15
         : 0) +
       Math.max(0, patterns - 1) * 1.2 +
-      (Math.max(...forms) - Math.min(...forms)) * 0.65;
+      (forms.length ? Math.max(...forms) - Math.min(...forms) : 0) * 0.65;
     v +=
       harmony(colors) +
       preference("repeat " + k) +
@@ -866,9 +897,11 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
             distance += 1.4;
             continue;
           }
-          distance += Math.abs(piece.form - ref.form) * 1.5;
+          if (piece.form && ref.form)
+            distance += Math.abs(piece.form - ref.form) * 1.5;
           if (piece.sport !== ref.sport) distance += 1.5;
-          if (piece.material && ref.material && piece.material !== ref.material) distance += 0.65;
+          const fabric = known(piece.material), other = known(ref.material);
+          if (fabric && other && fabric !== other) distance += 0.65;
           if (piece.color && ref.color && piece.color !== ref.color)
             distance += hue(piece.color) === hue(ref.color) ? 0.25 : 0.85;
         }

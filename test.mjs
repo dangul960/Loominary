@@ -129,7 +129,7 @@ test("simulated warm and cold users vs fixed baseline", () => {
     assert(personal < base);
   }
 });
-import { describe, offset } from "./engine.mjs";
+import { describe, offset, similarItems, garmentTraits } from "./engine.mjs";
 test("fabric preference generalizes to unworn items and unlearning restores baseline", () => {
   let a = {
     ...fresh(),
@@ -901,4 +901,41 @@ test("neutral fabric and interior prints survive white backdrop cleanup", () => 
   clearBackdropShadow(pixels, mask, 40);
   assert.equal(mask[center+3], 255);
   assert.equal(mask[4*(8*40+10)+3], 0);
+});
+
+test("similar pieces are flagged by category, color and compatible fabric", () => {
+  const owned = [
+    g("a", "Top", 1, { name: "Work tee", color: "Navy", material: "Cotton" }),
+    g("b", "Top", 1, { name: "Old top", color: "Gray", material: "Not sure" }),
+    g("c", "Bottom", 1, { name: "Jeans", color: "Blue", photo: "data:x" }),
+  ];
+  const ids = (item) => similarItems(item, owned).map((i) => i.id);
+  assert.deepEqual(ids({ type: "Top", color: "navy blue" }), ["a"]);
+  assert.deepEqual(ids({ type: "Top", color: "Grey", material: "Wool" }), ["b"]);
+  assert.deepEqual(ids({ type: "Top", color: "Navy", material: "Wool" }), []);
+  assert.deepEqual(ids({ type: "Bottom", color: "Navy" }), []);
+  assert.deepEqual(ids({ type: "Top", color: "" }), []);
+  assert.deepEqual(ids({ type: "Hat", name: "work tee" }), ["a"]);
+  assert.deepEqual(ids({ type: "Hat", photo: "data:x" }), ["c"]);
+  assert.deepEqual(ids({ ...owned[0] }), []);
+});
+test("Any and Gym dress codes and unsure fabric", () => {
+  const any = g("any", "Top", 1, { formOverride: "any" });
+  const gym = g("gym", "Top", 1, { formOverride: "gym" });
+  assert.deepEqual(describe([any]).Formality, []);
+  assert.deepEqual(describe([gym]).Formality, [1]);
+  assert.equal(garmentTraits(gym).sport, true);
+  assert.deepEqual(describe([{ ...any, material: "Not sure" }]).Material, []);
+  const state = { ...fresh(), items: [any, g("pants", "Bottom", 1, { form: 3 })] };
+  const context = { activity: "Office", form: 3, code: 3 };
+  const [look] = rank(state, context, null);
+  assert(look.ids.includes("any") && Number.isFinite(look.v));
+  const alone = rank({ ...fresh(), items: [any] }, context, null);
+  assert(alone.every((r) => Number.isFinite(r.v)));
+  const exercise = rank(
+    { ...fresh(), items: [g("plain", "Top", 1), gym, g("pants", "Bottom", 1)] },
+    { activity: "Exercise" },
+    null,
+  );
+  assert(exercise[0].ids.includes("gym"));
 });

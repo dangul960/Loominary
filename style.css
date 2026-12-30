@@ -1851,6 +1851,33 @@ html[data-theme="dark"] .hourly {
 .weatherChoice input:focus-visible + span {
   outline: 2px solid var(--active);
 }
+#similar {
+  margin-top: 14px;
+  padding: 10px 14px;
+  background: var(--tint);
+  border-radius: 16px;
+  font-size: 13px;
+}
+#similar p {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+#similar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#similar li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+#similar .pic {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
 #seasonScale {
   margin-top: 12px;
   padding: 10px 14px 0;
