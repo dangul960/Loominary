@@ -357,15 +357,124 @@ export function clearBackdropShadow(pixels, mask, width) {
     if (edge[j]) mask[j*4+3] *= Math.max(0, 1 - edge[j] / 6);
 }
 
-// Feather jagged cutout boundaries, keeping narrow fabric details intact.
-function softenEdge(data, width) {
-  const n = data.length / 4;
-  const alpha = new Uint8Array(n);
-  for (let j = 0; j < n; j++) alpha[j] = data[j * 4 + 3];
-  for (let j = width + 1; j < n - width - 1; j++) {
-    if (j % width === 0 || j % width === width - 1) continue;
-    const neighbors = alpha[j-1] + alpha[j+1] + alpha[j-width] + alpha[j+width];
-    data[j * 4 + 3] = (4 * alpha[j] + neighbors) / 8;
+// Separable box blur, repeated to approximate a Gaussian.
+function blur(values, width, radius, passes = 3) {
+  const height = values.length / width, size = 2 * radius + 1;
+  let from = values.slice(), to = new Float32Array(values.length);
+  function sweep(lines, length, step, stride) {
+    for (let line = 0; line < lines; line++) {
+      const start = line * stride;
+      const at = (i) =>
+        from[start + Math.max(0, Math.min(length - 1, i)) * step];
+      let sum = 0;
+      for (let i = -radius; i <= radius; i++) sum += at(i);
+      for (let i = 0; i < length; i++) {
+        to[start + i * step] = sum / size;
+        sum += at(i + radius + 1) - at(i - radius);
+      }
+    }
+    [from, to] = [to, from];
+  }
+  for (let pass = 0; pass < passes; pass++) {
+    sweep(height, width, 1, width);
+    sweep(width, height, width, 1);
+  }
+  return from;
+}
+
+// Largest value within a square window.
+function spreadMax(values, width, radius) {
+  const height = values.length / width;
+  const rows = new Float32Array(values.length), out = new Float32Array(values.length);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      let max = 0;
+      for (let i = Math.max(0, x - radius); i <= Math.min(width - 1, x + radius); i++)
+        max = Math.max(max, values[y * width + i]);
+      rows[y * width + x] = max;
+    }
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      let max = 0;
+      for (let i = Math.max(0, y - radius); i <= Math.min(height - 1, y + radius); i++)
+        max = Math.max(max, rows[i * width + x]);
+      out[y * width + x] = max;
+    }
+  return out;
+}
+
+// Trim slivers of backdrop and shadow that cling to the outline: working in
+// from outside, drop edge pixels that look more like the surroundings than
+// like the fabric just inside. The reach is about 1% of the photo.
+export function peelBackdrop(matte, pixels, width) {
+  const n = matte.length / 4, height = n / width;
+  const reach = Math.max(2, Math.round(Math.max(width, height) / 100));
+  const solid = new Float32Array(n);
+  for (let j = 0; j < n; j++) solid[j] = matte[j * 4 + 3] >= 128 ? 1 : 0;
+  const share = blur(solid, width, reach, 1);
+  function average(keep) {
+    const weight = new Float32Array(n);
+    for (let j = 0; j < n; j++) weight[j] = keep(share[j]) ? 1 : 0;
+    const total = blur(weight, width, reach * 2, 2);
+    const colors = [0, 1, 2].map((c) => {
+      const channel = new Float32Array(n);
+      for (let j = 0; j < n; j++) channel[j] = weight[j] * pixels[j * 4 + c];
+      return blur(channel, width, reach * 2, 2);
+    });
+    return { total, colors };
+  }
+  const fabric = average((v) => v > 0.999), backdrop = average((v) => v < 0.001);
+  const distance = (j, { total, colors }) =>
+    Math.hypot(...colors.map((c, i) => pixels[j * 4 + i] - c[j] / total[j]));
+  const depth = new Uint8Array(n), queue = new Uint32Array(n);
+  let count = 0;
+  for (let j = 0; j < n; j++) if (!solid[j]) queue[count++] = j;
+  function visit(j, step) {
+    if (!solid[j] || depth[j] || step > reach) return;
+    // Without both colors nearby (a thin strap, say) leave the pixel alone.
+    if (fabric.total[j] < 0.02 || backdrop.total[j] < 0.02) return;
+    if (distance(j, backdrop) >= 0.6 * distance(j, fabric)) return;
+    depth[j] = step;
+    matte[j * 4 + 3] = 0;
+    queue[count++] = j;
+  }
+  for (let head = 0; head < count; head++) {
+    const j = queue[head], step = depth[j] + 1;
+    if (j % width) visit(j - 1, step);
+    if (j % width !== width - 1) visit(j + 1, step);
+    if (j >= width) visit(j - width, step);
+    if (j + width < n) visit(j + width, step);
+  }
+}
+
+// Redraw a ragged outline as a smooth, crisp one, pulled in very slightly to
+// drop the backdrop halo. Thin straps and laces keep a lower cut-off so they
+// are not smoothed away. Edge colors are taken from the fabric just inside.
+export function smoothEdge(matte, pixels, width) {
+  const n = matte.length / 4, height = n / width;
+  const radius = Math.max(1, Math.round(Math.max(width, height) / 300));
+  const alpha = new Float32Array(n);
+  for (let j = 0; j < n; j++) alpha[j] = matte[j * 4 + 3] / 255;
+  const soft = blur(alpha, width, radius);
+  const peak = spreadMax(soft, width, radius * 2);
+  const ramp = 0.6 / (2 * radius + 1);
+  const weight = new Float32Array(n);
+  for (let j = 0; j < n; j++) weight[j] = alpha[j] > 0.95 ? 1 : 0;
+  const near = blur(weight, width, radius * 2, 2);
+  const inside = [0, 1, 2].map((c) => {
+    const channel = new Float32Array(n);
+    for (let j = 0; j < n; j++) channel[j] = weight[j] * pixels[j * 4 + c];
+    return blur(channel, width, radius * 2, 2);
+  });
+  for (let j = 0; j < n; j++) {
+    const cut = Math.max(0.15, Math.min(0.56, peak[j] * 0.62));
+    const t = Math.max(0, Math.min(1, (soft[j] - cut) / ramp + 0.5));
+    const value = t * t * (3 - 2 * t);
+    matte[j * 4 + 3] = Math.round(value * 255);
+    // Only the outline and filled notches can carry backdrop color.
+    if (value > 0 && alpha[j] < 0.95 && near[j] > 0.02)
+      for (let c = 0; c < 3; c++)
+        pixels[j * 4 + c] = inside[c][j] / near[j];
   }
 }
 
@@ -595,7 +704,8 @@ export async function isolate(file) {
       const restore = checkpoint();
       clearBackdropShadow(photo.data, matte.data, w);
       cleanFlecks(matte.data, w);
-      softenEdge(matte.data, w);
+      peelBackdrop(matte.data, photo.data, w);
+      smoothEdge(matte.data, photo.data, w);
       polishPixels(photo.data, matte.data, w);
       mask.putImageData(matte, 0, 0);
       src.putImageData(photo, 0, 0);

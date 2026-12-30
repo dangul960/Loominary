@@ -960,3 +960,48 @@ test("retired cotton fabrics become plain cotton", () => {
   assert.deepEqual(data.items.map((i) => i.material), ["Cotton", "Cotton", "Wool"]);
   assert.deepEqual(data.logs[0].features.Material, ["Cotton"]);
 });
+import { smoothEdge } from "./cutout.mjs";
+test("touch-up straightens ragged edges, keeps thin straps and drops the halo", () => {
+  const w = 600, mask = new Uint8ClampedArray(w * w * 4);
+  const pixels = new Uint8ClampedArray(w * w * 4).fill(255);
+  const set = (x, y) => {
+    mask[4 * (y * w + x) + 3] = 255;
+    pixels.fill(40, 4 * (y * w + x), 4 * (y * w + x) + 3);
+  };
+  // A block with a saw-toothed left side, and a narrow strap above it.
+  for (let y = 250; y < 500; y++)
+    for (let x = 200 + (y % 6 < 3 ? 0 : 5); x < 450; x++) set(x, y);
+  for (let y = 100; y < 250; y++) for (let x = 320; x < 326; x++) set(x, y);
+  smoothEdge(mask, pixels, w);
+  const a = (x, y) => mask[4 * (y * w + x) + 3];
+  const edge = [];
+  for (let y = 300; y < 450; y++) {
+    let x = 180;
+    while (a(x, y) < 128) x++;
+    edge.push(x);
+  }
+  assert(Math.max(...edge) - Math.min(...edge) <= 1);
+  assert(a(322, 170) > 200 || a(323, 170) > 200);
+  assert.equal(a(300, 400), 255);
+  assert.equal(a(150, 400), 0);
+  for (let x = edge[0]; x < edge[0] + 8; x++)
+    assert(pixels[4 * (300 * w + x)] < 60);
+});
+import { peelBackdrop } from "./cutout.mjs";
+test("touch-up trims backdrop slivers without eating fabric", () => {
+  const w = 300, mask = new Uint8ClampedArray(w * w * 4);
+  const pixels = new Uint8ClampedArray(w * w * 4);
+  for (let y = 0; y < w; y++)
+    for (let x = 0; x < w; x++) {
+      const k = 4 * (y * w + x), inside = x >= 100 && x < 200 && y >= 100 && y < 200;
+      pixels.set(inside ? [20, 30, 80] : [170, 140, 110], k);
+      // The mask overshoots the garment by two pixels on the left.
+      if (x >= 98 && x < 200 && y >= 100 && y < 200) mask[k + 3] = 255;
+    }
+  peelBackdrop(mask, pixels, w);
+  const a = (x, y) => mask[4 * (y * w + x) + 3];
+  assert.equal(a(98, 150), 0);
+  assert.equal(a(99, 150), 0);
+  assert.equal(a(100, 150), 255);
+  assert.equal(a(199, 150), 255);
+});
