@@ -1,4 +1,4 @@
-import { sampleProfile } from "./demo.mjs";
+import { sampleProfile, sampleBack } from "./demo.mjs";
 import { isolate, photoDefaults } from "./cutout.mjs";
 import {
   types,
@@ -659,12 +659,12 @@ function adjust(which) {
     "Apply",
   );
 }
-function samplePicture(tile) {
+function samplePicture(tile, rear = false) {
   const extra = tile >= 9,
     size = extra ? 4 : 3,
     index = extra ? tile - 9 : tile;
   const pos = (n) => (100 * n) / (size - 1) + "%";
-  const image = extra ? "collection.webp" : "closet.webp";
+  const image = (extra ? "collection" : "closet") + (rear ? "-back.webp" : ".webp");
   return (
     '<div class="demo" style="background-image:url(' +
     image +
@@ -955,7 +955,7 @@ function today() {
       head +
       '<article class="look"><div class="row"><h2>' +
       "Wearing today" +
-      "</h2>" +
+      "</h2>" + flipControl(chosen.ids) +
       btn(
         icon("undo") + "Undo",
         async () => {
@@ -1021,6 +1021,33 @@ function today() {
     );
   return head + card(shown, c, w, undo);
 }
+function rearPicture(piece) {
+  if (piece.backPhoto) return pic({photo: piece.backPhoto, cutout: true});
+  return demo && sampleBack(piece)
+    ? '<div class="pic">' + samplePicture(piece.tile, true) + '</div>'
+    : "";
+}
+function flipControl(ids) {
+  if (!ids.some(id => item(id).backPhoto || (demo && sampleBack(item(id))))) return "";
+  let back = false;
+  return btn("↻ Back", () => {
+    back = !back;
+    const control = document.querySelector(".look .flipView");
+    control.textContent = back ? "↻ Front" : "↻ Back";
+    const grid = control.closest(".look").querySelector(".flat");
+    grid.querySelectorAll("button").forEach(button => {
+      const piece = item(button.dataset.piece);
+      const rear = back && rearPicture(piece);
+      button.innerHTML = rear || pic(piece) + (back ? '<span class="frontTag">Front</span>' : "");
+      button.setAttribute("aria-label", piece.name + (back ? rear ? ", back" : ", front only" : ""));
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches && (piece.backPhoto || (demo && sampleBack(piece))))
+        button.querySelector(".pic").animate(
+          [{transform:"perspective(500px) rotateY(80deg)"}, {transform:"none"}],
+          {duration:220, easing:"ease-out"},
+        );
+    });
+  }, "plain flipView");
+}
 function flatlay(ids) {
   let display = [...ids].sort(
     (a, b) =>
@@ -1043,7 +1070,7 @@ function flatlay(ids) {
           () => piece(id, ids),
           locks.includes(id) ? "selected" : "",
           item(id).name,
-        ),
+        ).replace("<button ", '<button data-piece="' + esc(id) + '" '),
       )
       .join("") +
     "</div>"
@@ -1059,6 +1086,7 @@ function card(r, c, w, undo) {
     esc(label) +
     '</h2><div class="line">' +
     undo +
+    flipControl(r.ids) +
     btn(
       icon("heart"),
       () =>
@@ -1562,6 +1590,7 @@ function garmentChoice(label, key, value, choices) {
 }
 function edit(i = { type: "" }, queue = []) {
   let files = queue,
+    backPhoto = i.backPhoto, backBusy = false,
     src = i.photo,
     version = 0,
     processing = false,
@@ -1604,6 +1633,13 @@ function edit(i = { type: "" }, queue = []) {
         input("Brush size", "size", 18, "range", "min=3 max=55"),
       ) +
       '<canvas aria-label="Brush over the cutout" id="brush"></canvas><button type="button" id="resetCut">Reset cutout</button></details>' +
+      '<details id="rear"><summary></summary><div id="rearPreview" class="mini"></div>' +
+      '<div class="line capture">' +
+      btn(icon("camera")+"Camera", () => el.rearCamera.click(), "", "Take back photo") +
+      btn(icon("photos")+"Photos", () => el.rearFile.click(), "", "Choose back photo") +
+      '<button type="button" id="removeRear" aria-label="Remove back photo">'+icon("trash")+'</button></div>' +
+      '<input hidden id="rearCamera" type="file" accept="image/*" capture="environment"><input hidden id="rearFile" type="file" accept="image/*">' +
+      '<small role="status"></small></details>' +
       input("Name (optional)", "name", i.name, "text", 'maxlength="100"') +
       sel("Category", "type", i.type, [["", "Choose category"], ...types]) +
       '<fieldset class="weatherChoice"><legend>When do you wear it?</legend><div>' +
@@ -1691,8 +1727,10 @@ function edit(i = { type: "" }, queue = []) {
           )
         : ""),
     async (o) => {
-      if (processing || failed)
+      if (processing || failed || backBusy)
         throw Error("Wait for a valid cutout or discard this photo.");
+      if (backPhoto && !src && !Number.isInteger(i.tile))
+        throw Error("Add a front photo to pair with the back photo, or remove the back photo.");
       if (!o.type) throw Error("Choose a garment category.");
       o.color = o.color.trim();
       if (o.style === customChoice) o.style = o.customStyle;
@@ -1724,6 +1762,7 @@ function edit(i = { type: "" }, queue = []) {
         ...o,
         id: i.id || uid(),
         photo: src,
+        backPhoto,
         cutout: src !== i.photo ? true : i.cutout,
         water: o.water || "No",
         wind: o.wind || "No",
@@ -1765,6 +1804,39 @@ function edit(i = { type: "" }, queue = []) {
     refine = form.querySelector("#refine"),
     submit = form.querySelector("button:not([type])"),
     cancel = form.querySelector("#cancelCut");
+  const rear = form.querySelector("#rear");
+  function showRear(message = "") {
+    const preview = rearPicture({ ...i, photo: src, backPhoto });
+    rear.querySelector("summary").textContent = backBusy ? "Processing back photo…" :
+      preview ? "Back photo · Added" : "Add back photo (optional)";
+    rear.querySelector("#rearPreview").innerHTML = preview;
+    rear.querySelector("small").textContent = message;
+    el.removeRear.hidden = !preview;
+    rear.querySelectorAll("button").forEach(b => b.disabled = backBusy);
+    submit.disabled = processing || failed || backBusy;
+  }
+  el.removeRear.onclick = () => {
+    backPhoto = null;
+    showRear();
+  };
+  el.rearCamera.onchange = el.rearFile.onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    backBusy = true;
+    showRear();
+    let message = "";
+    try {
+      const cut = await isolate(file);
+      backPhoto = cut.render().src;
+    } catch {
+      message = "Couldn’t isolate the back. Try a photo against a contrasting background.";
+    } finally {
+      backBusy = false;
+      showRear(message);
+    }
+  };
+  showRear();
   const category = el.namedItem("type");
   for (const [key, customKey] of [
     ["style", "customStyle"],
@@ -1830,7 +1902,7 @@ function edit(i = { type: "" }, queue = []) {
     failed = error;
     status.textContent = text;
     status.className = error ? "warn" : "";
-    submit.disabled = loading || error;
+    showRear(rear.querySelector("small").textContent);
   }
   cancel.onclick = () => {
     version++;

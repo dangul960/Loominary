@@ -656,7 +656,7 @@ test("past and missing forecast hours do not drive afternoon layers", () => {
   assert.equal(weather(h, day(), { ...window, hour: 19 }).cold, 6);
 });
 
-import { sampleProfile } from "./demo.mjs";
+import { sampleProfile, sampleBack } from "./demo.mjs";
 import { garmentHeat } from "./engine.mjs";
 test("the demo uses complete editable pieces and the same warmth calculation", () => {
   const profile = migrate(sampleProfile());
@@ -782,4 +782,14 @@ test("a photo has editable defaults including dress code and weather", () => {
   assert.equal(changed.name, "Navy belt");
   assert.equal(changed.weatherMode, "any");
   assert.notEqual(changed.material, result.material);
+});
+
+test("every sample outfit has back views without overriding edits", () => {
+  const state = migrate(JSON.parse(JSON.stringify(sampleProfile())));
+  assert.equal(state.items.filter(sampleBack).length, 25);
+  const piece = state.items[0];
+  assert.equal(sampleBack({ ...piece, photo: "replacement" }), false);
+  assert.equal(sampleBack({ ...piece, backPhoto: null }), false);
+  assert.equal(sampleBack({ ...piece, backPhoto: "custom" }), false);
+  assert.equal(sampleBack({ ...piece, id: "personal" }), false);
 });

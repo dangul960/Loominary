@@ -2073,3 +2073,25 @@ dialog::backdrop {
   from { transform: rotate(-0.85deg); }
   to { transform: rotate(0.85deg); }
 }
+
+#rearPreview:empty, #rear small:empty { display: none; }
+.look .plain.flipView {
+  width: auto;
+  white-space: nowrap;
+  padding: 0 8px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+}
+.flat button { position: relative; }
+.frontTag {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #fff;
+  background: #342841cc;
+  border-radius: 12px;
+  font-size: 11px;
+  padding: 2px 7px;
+}

@@ -142,3 +142,10 @@ export function sampleProfile(saved) {
   profile.demoVersion = 2;
   return profile;
 }
+
+// null records an explicit removal. Older demo saves have no backPhoto field.
+export function sampleBack(piece) {
+  return piece.backPhoto === undefined && !piece.photo &&
+    Number.isInteger(piece.tile) && piece.tile >= 0 && piece.tile < wardrobe.length &&
+    piece.id === "g" + piece.tile;
+}
