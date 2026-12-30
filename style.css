@@ -2130,21 +2130,35 @@ dialog.cutEditor[open] {
   border-radius: 0;
 }
 .cutStage {
-  display: grid;
-  grid-template-columns: 100%;
-  grid-template-rows: 100%;
+  position: relative;
   flex: 1;
   min-height: 160px;
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   background: var(--line);
   border-radius: 14px;
 }
 .cutEditor #brush {
-  box-sizing: border-box;
-  margin: auto;
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: top left;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
   max-width: none;
   max-height: none;
+  cursor: none;
+}
+.brushRing {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 1.5px solid white;
+  box-shadow: 0 0 0 1px #231a32, 0 1px 5px #231a3255;
 }
 .cutEditor fieldset { margin: 0; padding: 0; border: none; }
 .cutEditor select { width: auto; flex: 1; }
@@ -2170,3 +2184,22 @@ dialog.cutEditor[open] {
   font-size: clamp(11px, 3.3vw, 13px);
   white-space: nowrap;
 }
+
+.photoActions {
+  position: relative;
+  max-width: 128px;
+  margin-inline: auto;
+}
+dialog .photoActions .sparkle {
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--action);
+  color: var(--actionText);
+  box-shadow: 0 3px 10px #39244922;
+}
+.photoActions .sparkle svg { width: 23px; height: 23px; }

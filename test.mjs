@@ -862,3 +862,43 @@ test("similar browsing keeps the outfit context, locks and preference history", 
   assert(!rank(state, browse, wx(18), ["pants"], ["contrast"], [next.k]).length);
   assert.equal(JSON.stringify(state), before);
 });
+
+import { cleanFlecks, polishPixels } from "./cutout.mjs";
+test("touch-up clears isolated flecks while keeping both shoes and thin seams", () => {
+  const mask = new Uint8ClampedArray(100 * 100 * 4);
+  for (let x = 10; x < 90; x++) {
+    mask[4 * (3000 + x) + 3] = 255;
+    mask[4 * (6000 + x) + 3] = 255;
+  }
+  mask[3] = 255;
+  cleanFlecks(mask, 100);
+  assert.equal(mask[3], 0);
+  assert.equal(mask.filter(v => v === 255).length, 160);
+});
+test("touch-up gives dark fabric a bounded lift and keeps neutral highlights", () => {
+  const pixels = new Uint8ClampedArray([30,45,60,255, 30,45,60,255, 255,255,255,255]);
+  const mask = new Uint8ClampedArray([0,0,0,255, 0,0,0,255, 0,0,0,0]);
+  polishPixels(pixels, mask, 3);
+  assert(pixels[0] > 30 && pixels[0] <= 44);
+  assert.equal(pixels[2] - pixels[0], 30);
+  assert.deepEqual([...pixels.slice(8)], [255,255,255,255]);
+});
+import { clearBackdropShadow } from "./cutout.mjs";
+test("neutral fabric and interior prints survive white backdrop cleanup", () => {
+  const pixels = new Uint8ClampedArray(40 * 40 * 4).fill(255);
+  const mask = new Uint8ClampedArray(pixels.length);
+  for (let y = 8; y < 32; y++) for (let x = 8; x < 32; x++) {
+    const k = 4 * (y * 40 + x);
+    pixels.fill(205, k, k+3);
+    mask[k+3] = 255;
+  }
+  const before = mask.slice();
+  clearBackdropShadow(pixels, mask, 40);
+  assert.deepEqual(mask, before);
+  const center = 4 * (20 * 40 + 20);
+  for (let k = 0; k < pixels.length; k += 4)
+    if (mask[k+3] && k !== center && k !== 4 * (8*40+10)) pixels[k+2] = 160;
+  clearBackdropShadow(pixels, mask, 40);
+  assert.equal(mask[center+3], 255);
+  assert.equal(mask[4*(8*40+10)+3], 0);
+});

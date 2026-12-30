@@ -294,6 +294,114 @@ export function garmentMask(prob, rgb, width, lo = 0, hi = 1) {
   return scores;
 }
 
+// Only remove tiny disconnected flecks. Never shrink the main silhouette,
+// fill deliberate gaps, or discard a second shoe.
+export function cleanFlecks(alpha, width) {
+  const n = alpha.length / 4, limit = Math.floor(n * 0.00045);
+  const visited = new Uint8Array(n), queue = new Uint32Array(n);
+  let count = 0;
+  function visit(j) {
+    if (visited[j] || alpha[j * 4 + 3] < 12) return;
+    visited[j] = 1;
+    queue[count++] = j;
+  }
+  for (let start = 0; start < n; start++) {
+    if (visited[start] || alpha[start * 4 + 3] < 12) continue;
+    count = 0;
+    visit(start);
+    for (let i = 0; i < count; i++) {
+      const j = queue[i], x = j % width;
+      for (let row = j - width; row <= j + width; row += width) {
+        if (row < 0 || row >= n) continue;
+        if (x) visit(row - 1);
+        visit(row);
+        if (x < width - 1) visit(row + 1);
+      }
+    }
+    if (count <= limit)
+      for (let i = 0; i < count; i++) alpha[queue[i] * 4 + 3] = 0;
+  }
+}
+
+// On a white studio backdrop, neutral shadows can cling to colored cloth.
+// Only fade those shadows near the outer edge and skip neutral fabrics.
+export function clearBackdropShadow(pixels, mask, width) {
+  const n = pixels.length / 4;
+  let total = 0, white = 0, solid = 0, colored = 0;
+  const chroma = k => Math.max(pixels[k], pixels[k+1], pixels[k+2]) -
+    Math.min(pixels[k], pixels[k+1], pixels[k+2]);
+  for (let j = 0; j < n; j += 3) {
+    const k = j * 4;
+    if (mask[k+3] > 240) {
+      solid++;
+      if (chroma(k) >= 12) colored++;
+    } else if (mask[k+3] === 0) {
+      total++;
+      if (pixels[k] > 240 && chroma(k) < 8) white++;
+    }
+  }
+  if (!total || !solid || white < total * 0.85 || colored < solid * 0.9) return;
+  const radius = Math.max(2, Math.round(Math.sqrt(n) / 32));
+  const edge = new Uint8Array(n);
+  for (let j = 0; j < n; j++) {
+    const k = j * 4;
+    if (!mask[k+3] || pixels[k] < 145 || chroma(k) >= 11) continue;
+    const x = j % width;
+    if ((j >= width*radius && !mask[k-4*width*radius+3]) ||
+        (j + width*radius < n && !mask[k+4*width*radius+3]) ||
+        (x >= radius && !mask[k-4*radius+3]) ||
+        (x + radius < width && !mask[k+4*radius+3]))
+      edge[j] = Math.max(0, 11 - chroma(k));
+  }
+  for (let j = 0; j < n; j++)
+    if (edge[j]) mask[j*4+3] *= Math.max(0, 1 - edge[j] / 6);
+}
+
+// Feather jagged cutout boundaries, keeping narrow fabric details intact.
+function softenEdge(data, width) {
+  const n = data.length / 4;
+  const alpha = new Uint8Array(n);
+  for (let j = 0; j < n; j++) alpha[j] = data[j * 4 + 3];
+  for (let j = width + 1; j < n - width - 1; j++) {
+    if (j % width === 0 || j % width === width - 1) continue;
+    const neighbors = alpha[j-1] + alpha[j+1] + alpha[j-width] + alpha[j+width];
+    data[j * 4 + 3] = (4 * alpha[j] + neighbors) / 8;
+  }
+}
+
+// Work in luminance to preserve fabric hue. Limit the correction on whites,
+// blacks and high-contrast prints, and never sharpen across the cutout edge.
+export function polishPixels(pixels, mask, width) {
+  const n = pixels.length / 4, light = new Uint8ClampedArray(n);
+  let sum = 0, squares = 0, count = 0;
+  for (let j = 0; j < n; j++) {
+    const k = j * 4;
+    light[j] = (54 * pixels[k] + 183 * pixels[k + 1] + 19 * pixels[k + 2]) / 256;
+    if (mask[k + 3] < 200) continue;
+    sum += light[j];
+    squares += light[j] ** 2;
+    count++;
+  }
+  if (!count) return;
+  const mean = sum / count;
+  const spread = Math.sqrt(Math.max(0, squares / count - mean ** 2));
+  const contrast = Math.max(0.035, 0.14 - spread / 550);
+  const lift = Math.max(-3, Math.min(10, (142 - mean) * 0.13));
+  for (let j = 0; j < n; j++) {
+    const k = j * 4, y = light[j];
+    let detail = 0;
+    if (j >= width && j < n - width && j % width && j % width !== width - 1 &&
+        mask[k + 3] > 240 && mask[k - 1] > 240 && mask[k + 7] > 240 &&
+        mask[k - width * 4 + 3] > 240 && mask[k + width * 4 + 3] > 240) {
+      const blur = (light[j-1] + light[j+1] + light[j-width] + light[j+width]) / 4;
+      detail = Math.max(-5, Math.min(5, (y - blur) * 0.32));
+    }
+    const mid = 4 * y * (255 - y) / 65025;
+    const delta = Math.max(-10, Math.min(14, (lift + contrast * (y - mean)) * mid + detail));
+    for (let c = 0; c < 3; c++) pixels[k + c] += delta;
+  }
+}
+
 export async function isolate(file) {
   let img = new Image(),
     url = URL.createObjectURL(file);
@@ -438,7 +546,7 @@ export async function isolate(file) {
         color: closest(red / n, green / n, blue / n),
       };
     }
-    function refine(canvas, mode, size, onchange, beforeStroke = () => {}) {
+    function refine(canvas, mode) {
       canvas.width = w;
       canvas.height = h;
       let g = canvas.getContext("2d");
@@ -454,41 +562,20 @@ export async function isolate(file) {
         g.drawImage(out.canvas, 0, 0);
       }
       draw();
-      let prev;
-      function paint(e) {
-        if (!prev || !e.isPrimary) return;
-        let rect = canvas.getBoundingClientRect(),
-          x = ((e.clientX - rect.left) * w) / rect.width,
-          y = ((e.clientY - rect.top) * h) / rect.height;
-        const turn = document.documentElement.dataset.turn;
-        if (turn === "left") [x, y] = [w * (1 - y / h), (h * x) / w];
-        if (turn === "right") [x, y] = [(w * y) / h, h * (1 - x / w)];
+      function paint({x, y}, prev, diameter) {
         mask.save();
         mask.globalCompositeOperation =
           mode.value === "Erase" ? "destination-out" : "source-over";
-        mask.lineWidth = (+size.value * w) / (turn ? rect.height : rect.width);
+        mask.lineWidth = diameter;
         mask.lineCap = "round";
         mask.beginPath();
-        mask.moveTo(prev.x ?? x + 0.01, prev.y ?? y);
+        mask.moveTo(prev?.x ?? x + 0.01, prev?.y ?? y);
         mask.lineTo(x, y);
         mask.stroke();
         mask.restore();
-        prev = { x, y };
         draw();
       }
-      canvas.onpointerdown = (e) => {
-        if (mode.value === "Pan" || !e.isPrimary) return;
-        canvas.setPointerCapture(e.pointerId);
-        beforeStroke();
-        prev = {};
-        paint(e);
-      };
-      canvas.onpointermove = paint;
-      canvas.onlostpointercapture = () => {
-        prev = null;
-        onchange();
-      };
-      return draw;
+      return { draw, paint };
     }
     adjust(50);
     function checkpoint() {
@@ -502,7 +589,22 @@ export async function isolate(file) {
         mask.putImageData(image, 0, 0);
       };
     }
-    return { adjust, render, refine, checkpoint };
+    function touchUp() {
+      const matte = mask.getImageData(0, 0, w, h);
+      const photo = src.getImageData(0, 0, w, h);
+      const restore = checkpoint();
+      clearBackdropShadow(photo.data, matte.data, w);
+      cleanFlecks(matte.data, w);
+      softenEdge(matte.data, w);
+      polishPixels(photo.data, matte.data, w);
+      mask.putImageData(matte, 0, 0);
+      src.putImageData(photo, 0, 0);
+      return () => {
+        restore();
+        src.putImageData(new ImageData(original, w, h), 0, 0);
+      };
+    }
+    return { adjust, render, refine, checkpoint, touchUp };
   } finally {
     URL.revokeObjectURL(url);
   }

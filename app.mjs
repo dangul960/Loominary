@@ -44,6 +44,7 @@ const paths = {
   edit: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
   copy: "M9 9h12v12H9zM5 15H3V3h12v2",
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  sparkle: "M10 3Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 3ZM19 2v6m-3-3h6",
   undo: "M9 5l-6 6 6 6M3 11h11q7 0 7 8",
   camera: "M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   photos: "M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 9h.1",
@@ -1615,6 +1616,116 @@ function garmentChoice(label, key, value, choices) {
     [customChoice, "Custom…"],
   ]);
 }
+// Keep navigation separate from strokes. A second finger restores the
+// provisional stroke without consuming an entry in the undo history.
+function bindCutStage(editor, cut, draw, paint, remember) {
+  const stage = editor.querySelector(".cutStage");
+  const canvas = stage.querySelector("canvas"), ring = stage.querySelector(".brushRing");
+  const size = editor.querySelector("#size"), zoom = editor.querySelector("#zoom");
+  const fingers = new Map();
+  let scale = 1, left = 0, top = 0, ratio = 1, stroke, gesture, fade;
+  const center = () => ({ x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
+  function point(e) {
+    const r = stage.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    switch (document.documentElement.dataset.turn) {
+      case "left": return { x: r.height - y, y: x };
+      case "right": return { x: y, y: r.width - x };
+      default: return { x, y };
+    }
+  }
+  function place(value, from, to) {
+    const fit = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+    scale = Math.min(5, Math.max(1, value));
+    const next = fit * scale;
+    function offset(origin, a, b, span, available) {
+      return span <= available ? (available - span) / 2 :
+        Math.min(0, Math.max(available - span, b - (a - origin) * next / ratio));
+    }
+    left = offset(left, from.x, to.x, canvas.width * next, stage.clientWidth);
+    top = offset(top, from.y, to.y, canvas.height * next, stage.clientHeight);
+    ratio = next;
+    canvas.style.transform = `translate(${left}px, ${top}px) scale(${ratio})`;
+    zoom.textContent = scale > 1 ? "1×" : "2×";
+    ring.hidden = true;
+  }
+  const fit = () => place(1, center(), center());
+  fit();
+  const observer = new ResizeObserver(fit);
+  observer.observe(stage);
+  editor.addEventListener("close", () => {
+    observer.disconnect();
+    clearTimeout(fade);
+  }, {once: true});
+  zoom.onclick = () => place(scale > 1 ? 1 : 2, center(), center());
+  function showRing(p, temporary = false) {
+    clearTimeout(fade);
+    ring.style.width = ring.style.height = size.value + "px";
+    ring.style.left = p.x + "px";
+    ring.style.top = p.y + "px";
+    ring.hidden = false;
+    if (temporary) fade = setTimeout(() => ring.hidden = true, 1000);
+  }
+  size.oninput = size.onpointerdown = () => showRing(center(), true);
+  function pair() {
+    const [a, b] = fingers.values();
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2,
+      distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
+  function brush(p) {
+    const pos = { x: (p.x - left) / ratio, y: (p.y - top) / ratio };
+    paint(pos, stroke.last, Number(size.value) / ratio);
+    stroke.last = pos;
+    showRing(p);
+  }
+  function cancelStroke() {
+    if (stroke) {
+      stroke.restore();
+      stroke = null;
+      draw();
+    }
+    ring.hidden = true;
+  }
+  stage.onpointerdown = e => {
+    if (e.button !== 0) return;
+    const p = point(e);
+    stage.setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId, p);
+    if (fingers.size >= 2) {
+      cancelStroke();
+      gesture = pair();
+    } else if (e.target === canvas && e.isPrimary) {
+      stroke = { restore: cut.checkpoint() };
+      brush(p);
+    }
+  };
+  stage.onpointermove = e => {
+    const p = point(e);
+    if (!fingers.has(e.pointerId)) {
+      if (!fingers.size && e.pointerType === "mouse" && e.target === canvas) showRing(p);
+      else if (!fingers.size) ring.hidden = true;
+      return;
+    }
+    fingers.set(e.pointerId, p);
+    if (fingers.size >= 2) {
+      const now = pair();
+      place(scale * now.distance / gesture.distance, gesture, now);
+      gesture = now;
+    } else if (stroke) brush(p);
+  };
+  stage.onpointerleave = () => { if (!fingers.size) ring.hidden = true; };
+  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = e => {
+    if (!fingers.delete(e.pointerId)) return;
+    if (stroke && e.type === "pointerup") {
+      remember(stroke.restore);
+      stroke = null;
+      editor.querySelector("small").textContent = "";
+    } else cancelStroke();
+    gesture = fingers.size >= 2 ? pair() : null;
+    ring.hidden = true;
+  };
+}
+
 function edit(i = { type: "" }, queue = []) {
   let files = queue,
     backPhoto = i.backPhoto, backBusy = false,
@@ -1624,9 +1735,9 @@ function edit(i = { type: "" }, queue = []) {
     failed = false;
   sheet(
     i.id ? "Edit piece" : "Add clothes",
-    '<button type="button" class="mini photoZoom" aria-label="Enlarge front photo" id="preview">' +
+    '<div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge front photo" id="preview">' +
       pic(i) +
-      '</button><div class="line capture">' +
+      '</button><button type="button" id="polishFront" class="sparkle" hidden></button></div><div class="line capture">' +
       btn(
         icon("camera") + "Camera",
         () => el.camera.click(),
@@ -1645,7 +1756,7 @@ function edit(i = { type: "" }, queue = []) {
       '></div><small>Lay one piece flat on a contrasting surface.</small><p role="status" id="cutStatus"></p><div class="line">' +
       '<button type="button" id="refine" hidden>Edit front photo</button>' +
       '<button type="button" id="cancelCut" hidden>Discard new photo</button></div>' +
-      '<details id="rear"><summary></summary><button type="button" class="mini photoZoom" aria-label="Enlarge back photo" id="rearPreview"></button><button type="button" id="editRear" hidden>Edit back photo</button>' +
+      '<details id="rear"><summary></summary><div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge back photo" id="rearPreview"></button><button type="button" id="polishBack" class="sparkle" hidden></button></div><button type="button" id="editRear" hidden>Edit back photo</button>' +
       '<div class="line capture">' +
       btn(icon("camera")+"Camera", () => el.rearCamera.click(), "", "Take back photo") +
       btn(icon("photos")+"Photos", () => el.rearFile.click(), "", "Choose back photo") +
@@ -1729,7 +1840,7 @@ function edit(i = { type: "" }, queue = []) {
           )
         : ""),
     async (o) => {
-      if (processing || failed || backBusy)
+      if (enhancing || processing || failed || backBusy)
         throw Error("Wait for a valid cutout or discard this photo.");
       if (backPhoto && !src && !Number.isInteger(i.tile))
         throw Error("Add a front photo to pair with the back photo, or remove the back photo.");
@@ -1758,6 +1869,8 @@ function edit(i = { type: "" }, queue = []) {
         ...o,
         id: i.id || uid(),
         photo: src,
+        beforeFront: prior[0],
+        beforeBack: prior[1],
         backPhoto,
         cutout: src !== i.photo ? true : i.cutout,
         water: o.water || "No",
@@ -1802,6 +1915,75 @@ function edit(i = { type: "" }, queue = []) {
     cancel = form.querySelector("#cancelCut");
   let frontCut, rearCut;
   const rear = form.querySelector("#rear");
+  const prior = [i.beforeFront, i.beforeBack];
+  const restoreCut = [null, null];
+  let enhancing = false;
+  function syncSparkles() {
+    for (const [side, button] of [el.polishFront, el.polishBack].entries()) {
+      const label = side ? "back" : "front";
+      const undo = !!prior[side];
+      const title = (undo ? "Undo touch-up on " : "Touch up ") + label + " photo";
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.innerHTML = icon(undo ? "undo" : "sparkle");
+      button.hidden = side ? el.rearPreview.hidden : refine.hidden;
+      button.disabled = enhancing || processing || backBusy || (!side && failed);
+    }
+  }
+  async function touchUp(side) {
+    if (enhancing || processing || backBusy) return;
+    const message = side ? rear.querySelector("small") : status;
+    const current = side ? backPhoto : src;
+    let cut = side ? rearCut : frontCut;
+    let rollback;
+    enhancing = true;
+    submit.disabled = true;
+    syncSparkles();
+    const disabled = [...form.querySelectorAll("button:enabled, input[type=file]:enabled")];
+    disabled.forEach(b => b.disabled = true);
+    message.textContent = "Touching up…";
+    try {
+      let result;
+      if (prior[side]) {
+        result = prior[side].photo;
+        restoreCut[side]?.();
+        cut = restoreCut[side] ? cut : null;
+        if (cut) cut.edge = prior[side].edge;
+        restoreCut[side] = prior[side] = undefined;
+        message.textContent = "Original restored";
+      } else {
+        if (!cut) {
+          const file = current ? await (await fetch(current)).blob() : await sampleBlob(i.tile, !!side);
+          cut = await isolate(file);
+        }
+        if (!form.isConnected) return;
+        rollback = cut.touchUp();
+        result = cut.render().src;
+        if (!side && !current && demo && sampleBack({...i, backPhoto}))
+          backPhoto = await sampleBlob(i.tile, true, true);
+        prior[side] = { photo: current, edge: cut.edge ?? 50 };
+        restoreCut[side] = rollback;
+        message.textContent = "Touched up · Tap the photo to refine";
+      }
+      if (side) {
+        backPhoto = result;
+        rearCut = cut;
+      } else {
+        src = result;
+        frontCut = cut;
+        preview.innerHTML = pic({...i, photo: src, cutout: true});
+      }
+    } catch (err) {
+      rollback?.();
+      message.textContent = err.message || "Couldn’t touch up this photo.";
+    } finally {
+      enhancing = false;
+      disabled.forEach(b => b.disabled = false);
+      showRear(rear.querySelector("small").textContent);
+    }
+  }
+  el.polishFront.onclick = () => touchUp(0);
+  el.polishBack.onclick = () => touchUp(1);
   async function enlarge(back) {
     if (processing || backBusy) return;
     let cut = back ? rearCut : frontCut;
@@ -1813,17 +1995,17 @@ function edit(i = { type: "" }, queue = []) {
     editor.innerHTML = `
       <div class="row"><button class="plain" id="abort">Cancel</button>
       <strong>${back ? "Back" : "Front"} photo</strong><button class="primary" id="apply" disabled>Done</button></div>
-      <div class="cutStage"><canvas id="brush" aria-label="Edit garment edges"></canvas></div>
+      <div class="cutStage"><canvas id="brush" aria-label="Edit garment edges"></canvas><span class="brushRing" aria-hidden="true" hidden></span></div>
       <small role="status">Preparing photo…</small>
       <fieldset disabled>
-        <div class="row"><select aria-label="Tool"><option>Erase</option><option>Restore</option><option>Pan</option></select>
+        <div class="row"><select aria-label="Tool"><option>Erase</option><option>Restore</option></select>
         <button id="zoom">2×</button><button id="undoCut" aria-label="Undo crop edit" disabled>${icon("undo")}</button><button id="resetCut">Reset</button></div>
         <label>Brush size<input id="size" type="range" min="3" max="55" value="18"></label>
         <label>Edge trim<input id="trim" type="range" min="12" max="88" value="50"></label>
       </fieldset>`;
     document.body.append(editor);
     const find = selector => editor.querySelector(selector);
-    const canvas = find("canvas"), stage = find(".cutStage"), mode = find("select"),
+    const canvas = find("canvas"), mode = find("select"),
       trim = find("#trim"), note = find("small"), apply = find("#apply");
     let rollback;
     editor.onclose = () => {
@@ -1842,14 +2024,13 @@ function edit(i = { type: "" }, queue = []) {
       trim.value = cut.edge ?? 50;
       const undo = find("#undoCut"), edits = [];
       let edge = trim.value, trimming = false;
-      function remember() {
+      function remember(restore = cut.checkpoint()) {
         if (edits.length === 15) edits.shift();
-        edits.push({ edge, restore: cut.checkpoint() });
+        edits.push({ edge, restore });
         undo.disabled = false;
       }
-      const draw = cut.refine(canvas, mode, find("#size"), () => {
-        note.textContent = "";
-      }, remember);
+      const {draw, paint} = cut.refine(canvas, mode);
+      bindCutStage(editor, cut, draw, paint, remember);
       undo.onclick = () => {
         const previous = edits.pop();
         if (!previous) return;
@@ -1860,31 +2041,14 @@ function edit(i = { type: "" }, queue = []) {
         note.textContent = "Edit undone";
         draw();
       };
-      const zoom = find("#zoom");
-      let scale = 1;
-      function fit() {
-        const ratio = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
-        canvas.style.width = Math.floor(canvas.width * ratio * scale) + "px";
-        canvas.style.height = Math.floor(canvas.height * ratio * scale) + "px";
-      }
-      fit();
-      zoom.onclick = () => {
-        scale = scale === 1 ? 2 : 1;
-        zoom.textContent = scale === 1 ? "2×" : "1×";
-        fit();
-        stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
-        stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
-        note.textContent = scale === 2 ? "Choose Pan to move around." : "";
-      };
       mode.onchange = () => {
-        canvas.style.touchAction = mode.value === "Pan" ? "auto" : "none";
         note.textContent = mode.value === "Restore" ? "Brush over faded areas to bring them back." : "";
         draw();
       };
       function adjustEdge() {
         edge = trim.value;
         cut.adjust(+edge);
-        note.textContent = "";
+        note.textContent = "Trimming resets brush edits. Undo to restore.";
         draw();
       }
       trim.oninput = () => {
@@ -1898,7 +2062,7 @@ function edit(i = { type: "" }, queue = []) {
         trim.value = 50;
         adjustEdge();
       };
-      note.textContent = "Slide left to keep more. Trimming resets brush edits.";
+      note.textContent = "Pinch to zoom · Drag with two fingers to move";
       apply.disabled = find("fieldset").disabled = false;
       apply.onclick = async () => {
         try {
@@ -1944,9 +2108,11 @@ function edit(i = { type: "" }, queue = []) {
     refine.hidden = !frontCut && !src && !(demo && Number.isInteger(i.tile));
     form.querySelector("#preview").disabled = processing || refine.hidden;
     rear.querySelectorAll("button").forEach(b => b.disabled = backBusy);
-    submit.disabled = processing || failed || backBusy;
+    submit.disabled = processing || failed || backBusy || enhancing;
+    syncSparkles();
   }
   el.removeRear.onclick = () => {
+    prior[1] = restoreCut[1] = undefined;
     rearCut = null;
     backPhoto = null;
     showRear();
@@ -1961,6 +2127,7 @@ function edit(i = { type: "" }, queue = []) {
     try {
       const cut = await isolate(file);
       const result = cut.render();
+      prior[1] = restoreCut[1] = undefined;
       rearCut = cut;
       backPhoto = result.src;
     } catch {
@@ -2039,6 +2206,8 @@ function edit(i = { type: "" }, queue = []) {
   cancel.onclick = () => {
     version++;
     files = [];
+    prior[0] = i.beforeFront;
+    restoreCut[0] = null;
     frontCut = null;
     src = i.photo;
     suggestion = null;
@@ -2050,6 +2219,7 @@ function edit(i = { type: "" }, queue = []) {
   };
   async function start(batch) {
     if (!batch.length) return;
+    prior[0] = restoreCut[0] = undefined;
     files = batch;
     const id = ++version;
     refine.hidden = true;
