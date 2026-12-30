@@ -2190,16 +2190,41 @@ dialog.cutEditor[open] {
   max-width: 128px;
   margin-inline: auto;
 }
-dialog .photoActions .sparkle {
-  position: absolute;
-  left: calc(100% + 8px);
-  bottom: 0;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border-radius: 50%;
+.photoTools { display: flex; justify-content: center; }
+.cutEditor #polish {
   background: var(--action);
   color: var(--actionText);
-  box-shadow: 0 3px 10px #39244922;
+  padding-inline: 18px;
+  border-radius: 24px;
 }
-.photoActions .sparkle svg { width: 23px; height: 23px; }
+.cutEditor #compare {
+  display: flex;
+  padding: 3px;
+  border-radius: 24px;
+  background: var(--line);
+}
+.cutEditor #compare button {
+  border: none;
+  border-radius: 22px;
+  min-height: 38px;
+  padding: 6px 14px;
+  font-size: 14px;
+  background: transparent;
+  color: var(--text);
+}
+.cutEditor #compare button[aria-pressed="true"] {
+  background: var(--surface);
+  box-shadow: 0 1px 4px #27113522;
+}
+#comparison {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 640px;
+  height: 640px;
+  max-width: none;
+  transform-origin: top left;
+  pointer-events: none;
+}
+.cutEditor #removePolish { align-self: center; }
+.cutStage:has(#comparison:not([hidden])) { background: white; }

@@ -1618,11 +1618,12 @@ function garmentChoice(label, key, value, choices) {
 }
 // Keep navigation separate from strokes. A second finger restores the
 // provisional stroke without consuming an entry in the undo history.
-function bindCutStage(editor, cut, draw, paint, remember) {
+function bindCutStage(editor, checkpoint, draw, paint, remember) {
   const stage = editor.querySelector(".cutStage");
   const canvas = stage.querySelector("canvas"), ring = stage.querySelector(".brushRing");
   const size = editor.querySelector("#size"), zoom = editor.querySelector("#zoom");
   const fingers = new Map();
+  const comparison = stage.querySelector("img");
   let scale = 1, left = 0, top = 0, ratio = 1, stroke, gesture, fade;
   const center = () => ({ x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
   function point(e) {
@@ -1635,17 +1636,18 @@ function bindCutStage(editor, cut, draw, paint, remember) {
     }
   }
   function place(value, from, to) {
-    const fit = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+    const target = comparison.hidden ? canvas : comparison;
+    const fit = Math.min(stage.clientWidth / target.width, stage.clientHeight / target.height);
     scale = Math.min(5, Math.max(1, value));
     const next = fit * scale;
     function offset(origin, a, b, span, available) {
       return span <= available ? (available - span) / 2 :
         Math.min(0, Math.max(available - span, b - (a - origin) * next / ratio));
     }
-    left = offset(left, from.x, to.x, canvas.width * next, stage.clientWidth);
-    top = offset(top, from.y, to.y, canvas.height * next, stage.clientHeight);
+    left = offset(left, from.x, to.x, target.width * next, stage.clientWidth);
+    top = offset(top, from.y, to.y, target.height * next, stage.clientHeight);
     ratio = next;
-    canvas.style.transform = `translate(${left}px, ${top}px) scale(${ratio})`;
+    target.style.transform = `translate(${left}px, ${top}px) scale(${ratio})`;
     zoom.textContent = scale > 1 ? "1×" : "2×";
     ring.hidden = true;
   }
@@ -1695,7 +1697,7 @@ function bindCutStage(editor, cut, draw, paint, remember) {
       cancelStroke();
       gesture = pair();
     } else if (e.target === canvas && e.isPrimary) {
-      stroke = { restore: cut.checkpoint() };
+      stroke = { restore: checkpoint() };
       brush(p);
     }
   };
@@ -1724,6 +1726,7 @@ function bindCutStage(editor, cut, draw, paint, remember) {
     gesture = fingers.size >= 2 ? pair() : null;
     ring.hidden = true;
   };
+  return fit;
 }
 
 function edit(i = { type: "" }, queue = []) {
@@ -1737,7 +1740,7 @@ function edit(i = { type: "" }, queue = []) {
     i.id ? "Edit piece" : "Add clothes",
     '<div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge front photo" id="preview">' +
       pic(i) +
-      '</button><button type="button" id="polishFront" class="sparkle" hidden></button></div><div class="line capture">' +
+      '</button></div><div class="line capture">' +
       btn(
         icon("camera") + "Camera",
         () => el.camera.click(),
@@ -1756,7 +1759,7 @@ function edit(i = { type: "" }, queue = []) {
       '></div><small>Lay one piece flat on a contrasting surface.</small><p role="status" id="cutStatus"></p><div class="line">' +
       '<button type="button" id="refine" hidden>Edit front photo</button>' +
       '<button type="button" id="cancelCut" hidden>Discard new photo</button></div>' +
-      '<details id="rear"><summary></summary><div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge back photo" id="rearPreview"></button><button type="button" id="polishBack" class="sparkle" hidden></button></div><button type="button" id="editRear" hidden>Edit back photo</button>' +
+      '<details id="rear"><summary></summary><div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge back photo" id="rearPreview"></button></div><button type="button" id="editRear" hidden>Edit back photo</button>' +
       '<div class="line capture">' +
       btn(icon("camera")+"Camera", () => el.rearCamera.click(), "", "Take back photo") +
       btn(icon("photos")+"Photos", () => el.rearFile.click(), "", "Choose back photo") +
@@ -1840,7 +1843,7 @@ function edit(i = { type: "" }, queue = []) {
           )
         : ""),
     async (o) => {
-      if (enhancing || processing || failed || backBusy)
+      if (processing || failed || backBusy)
         throw Error("Wait for a valid cutout or discard this photo.");
       if (backPhoto && !src && !Number.isInteger(i.tile))
         throw Error("Add a front photo to pair with the back photo, or remove the back photo.");
@@ -1917,73 +1920,6 @@ function edit(i = { type: "" }, queue = []) {
   const rear = form.querySelector("#rear");
   const prior = [i.beforeFront, i.beforeBack];
   const restoreCut = [null, null];
-  let enhancing = false;
-  function syncSparkles() {
-    for (const [side, button] of [el.polishFront, el.polishBack].entries()) {
-      const label = side ? "back" : "front";
-      const undo = !!prior[side];
-      const title = (undo ? "Undo touch-up on " : "Touch up ") + label + " photo";
-      button.title = title;
-      button.setAttribute("aria-label", title);
-      button.innerHTML = icon(undo ? "undo" : "sparkle");
-      button.hidden = side ? el.rearPreview.hidden : refine.hidden;
-      button.disabled = enhancing || processing || backBusy || (!side && failed);
-    }
-  }
-  async function touchUp(side) {
-    if (enhancing || processing || backBusy) return;
-    const message = side ? rear.querySelector("small") : status;
-    const current = side ? backPhoto : src;
-    let cut = side ? rearCut : frontCut;
-    let rollback;
-    enhancing = true;
-    submit.disabled = true;
-    syncSparkles();
-    const disabled = [...form.querySelectorAll("button:enabled, input[type=file]:enabled")];
-    disabled.forEach(b => b.disabled = true);
-    message.textContent = "Touching up…";
-    try {
-      let result;
-      if (prior[side]) {
-        result = prior[side].photo;
-        restoreCut[side]?.();
-        cut = restoreCut[side] ? cut : null;
-        if (cut) cut.edge = prior[side].edge;
-        restoreCut[side] = prior[side] = undefined;
-        message.textContent = "Original restored";
-      } else {
-        if (!cut) {
-          const file = current ? await (await fetch(current)).blob() : await sampleBlob(i.tile, !!side);
-          cut = await isolate(file);
-        }
-        if (!form.isConnected) return;
-        rollback = cut.touchUp();
-        result = cut.render().src;
-        if (!side && !current && demo && sampleBack({...i, backPhoto}))
-          backPhoto = await sampleBlob(i.tile, true, true);
-        prior[side] = { photo: current, edge: cut.edge ?? 50 };
-        restoreCut[side] = rollback;
-        message.textContent = "Touched up · Tap the photo to refine";
-      }
-      if (side) {
-        backPhoto = result;
-        rearCut = cut;
-      } else {
-        src = result;
-        frontCut = cut;
-        preview.innerHTML = pic({...i, photo: src, cutout: true});
-      }
-    } catch (err) {
-      rollback?.();
-      message.textContent = err.message || "Couldn’t touch up this photo.";
-    } finally {
-      enhancing = false;
-      disabled.forEach(b => b.disabled = false);
-      showRear(rear.querySelector("small").textContent);
-    }
-  }
-  el.polishFront.onclick = () => touchUp(0);
-  el.polishBack.onclick = () => touchUp(1);
   async function enlarge(back) {
     if (processing || backBusy) return;
     let cut = back ? rearCut : frontCut;
@@ -1995,8 +1931,15 @@ function edit(i = { type: "" }, queue = []) {
     editor.innerHTML = `
       <div class="row"><button class="plain" id="abort">Cancel</button>
       <strong>${back ? "Back" : "Front"} photo</strong><button class="primary" id="apply" disabled>Done</button></div>
-      <div class="cutStage"><canvas id="brush" aria-label="Edit garment edges"></canvas><span class="brushRing" aria-hidden="true" hidden></span></div>
+      <div class="photoTools">
+        <button id="polish" disabled>${icon("sparkle")} Touch up</button>
+        <div id="compare" hidden role="group" aria-label="Compare touch-up">
+          <button id="before">Original</button><button id="after">Touched up</button><button id="manual">Edit</button>
+        </div>
+      </div>
+      <div class="cutStage"><img id="comparison" alt="" width="640" height="640" draggable="false" hidden><canvas id="brush" aria-label="Edit garment edges"></canvas><span class="brushRing" aria-hidden="true" hidden></span></div>
       <small role="status">Preparing photo…</small>
+      <button id="removePolish" class="plain" hidden>${icon("undo")} Undo touch-up</button>
       <fieldset disabled>
         <div class="row"><select aria-label="Tool"><option>Erase</option><option>Restore</option></select>
         <button id="zoom">2×</button><button id="undoCut" aria-label="Undo crop edit" disabled>${icon("undo")}</button><button id="resetCut">Reset</button></div>
@@ -2007,33 +1950,154 @@ function edit(i = { type: "" }, queue = []) {
     const find = selector => editor.querySelector(selector);
     const canvas = find("canvas"), mode = find("select"),
       trim = find("#trim"), note = find("small"), apply = find("#apply");
-    let rollback;
+    const side = Number(back);
+    const polish = find("#polish"), compare = find("#compare"), image = find("#comparison");
+    const remove = find("#removePolish");
+    let rollback, revertEffect, original = prior[side], changed = false;
     editor.onclose = () => {
+      revertEffect?.();
       rollback?.();
       editor.remove();
     };
     find("#abort").onclick = () => editor.close();
     editor.showModal();
     try {
-      if (!cut) {
-        const file = photo ? await (await fetch(photo)).blob() : await sampleBlob(i.tile, back);
-        cut = await isolate(file);
+      // Comparing saved photos needs no model inference. Prepare a mask
+      // only when opening the brush tools.
+      let draw, paint;
+      async function prepareBrush() {
+        if (!cut) {
+          const file = photo ? await (await fetch(photo)).blob() : await sampleBlob(i.tile, back);
+          cut = await isolate(file);
+        }
+        if (!editor.open) return;
+        rollback = cut.checkpoint();
+        trim.value = edge = cut.edge ?? 50;
+        ({draw, paint} = cut.refine(canvas, mode));
       }
-      if (!editor.open) return;
-      rollback = cut.checkpoint();
-      trim.value = cut.edge ?? 50;
       const undo = find("#undoCut"), edits = [];
       let edge = trim.value, trimming = false;
       function remember(restore = cut.checkpoint()) {
+        changed = true;
+        afterSrc = null;
         if (edits.length === 15) edits.shift();
         edits.push({ edge, restore });
         undo.disabled = false;
       }
-      const {draw, paint} = cut.refine(canvas, mode);
-      bindCutStage(editor, cut, draw, paint, remember);
+      if (!original) await prepareBrush();
+      if (!editor.open) return;
+      canvas.hidden = !!original;
+      image.hidden = !original;
+      const fit = bindCutStage(editor, () => cut.checkpoint(), () => draw(),
+        (...args) => paint(...args), remember);
+      let beforeSrc, afterSrc, beforeEdits;
+      function showView(view) {
+        const edit = view === "manual";
+        const switching = image.hidden !== edit;
+        if (!edit) {
+          if (view === "after" && !afterSrc) {
+            try {
+              afterSrc = cut.render().src;
+            } catch (err) {
+              note.textContent = err.message;
+              return;
+            }
+          }
+          image.src = view === "before" ? beforeSrc : afterSrc;
+          image.alt = view === "before" ? "Original photo" : "Touched-up photo";
+        }
+        canvas.hidden = !edit;
+        image.hidden = edit;
+        find("fieldset").hidden = !edit;
+        polish.hidden = !!original;
+        compare.hidden = remove.hidden = !original;
+        for (const button of compare.children)
+          button.setAttribute("aria-pressed", String(button.id === view));
+        note.textContent = edit ? "Pinch to zoom · Drag with two fingers to move" :
+          "Switch views to compare · Done keeps the touch-up";
+        if (switching) fit();
+      }
+      for (const button of compare.children) {
+        button.onclick = async () => {
+          if (button.id === "manual" && !draw) {
+            compare.inert = true;
+            note.textContent = "Preparing brush tools…";
+            try {
+              await prepareBrush();
+              if (!editor.open) return;
+            } catch (err) {
+              note.textContent = err.message;
+              return;
+            } finally {
+              compare.inert = false;
+            }
+          }
+          showView(button.id);
+        };
+      }
+      polish.onclick = () => {
+        try {
+          const before = changed ? cut.render().src : photo;
+          beforeEdits = { edits: edits.slice(), changed };
+          revertEffect = cut.touchUp();
+          afterSrc = cut.render().src;
+          original = { photo: before, edge: +trim.value };
+          beforeSrc = before || sampleOriginal;
+          draw();
+          showView("after");
+        } catch (err) {
+          revertEffect?.();
+          revertEffect = null;
+          note.textContent = err.message;
+        }
+      };
+      remove.onclick = () => {
+        if (revertEffect) {
+          revertEffect();
+          revertEffect = null;
+          trim.value = edge = original.edge;
+          original = null;
+          edits.splice(0, edits.length, ...beforeEdits.edits);
+          changed = beforeEdits.changed;
+          afterSrc = null;
+          undo.disabled = !edits.length;
+          draw();
+          showView("manual");
+          note.textContent = "Touch-up undone";
+          return;
+        }
+        // A saved original is already cropped. Restore its exact bytes.
+        rollback?.();
+        rollback = null;
+        restoreCut[side]?.();
+        const restored = restoreCut[side] ? cut : null;
+        if (restored) restored.edge = original.edge;
+        prior[side] = restoreCut[side] = undefined;
+        if (back) {
+          rearCut = restored;
+          backPhoto = original.photo;
+          showRear("Original restored");
+        } else {
+          frontCut = restored;
+          src = original.photo;
+          preview.innerHTML = pic({...i, photo: src, cutout: true});
+          state("Original restored");
+        }
+        editor.close();
+      };
+      const sampleOriginal = demo && Number.isInteger(i.tile) && !(original ? original.photo : photo)
+        ? await sampleBlob(i.tile, back, true) : null;
+      if (!editor.open) return;
+      polish.disabled = false;
+      if (original) {
+        beforeSrc = original.photo || sampleOriginal;
+        afterSrc = photo;
+        showView("after");
+      }
       undo.onclick = () => {
         const previous = edits.pop();
         if (!previous) return;
+        afterSrc = null;
         previous.restore();
         trim.value = edge = previous.edge;
         trimming = false;
@@ -2062,11 +2126,15 @@ function edit(i = { type: "" }, queue = []) {
         trim.value = 50;
         adjustEdge();
       };
-      note.textContent = "Pinch to zoom · Drag with two fingers to move";
+      if (!original) showView("manual");
       apply.disabled = find("fieldset").disabled = false;
       apply.onclick = async () => {
         try {
-          const result = cut.render();
+          if (!changed && !revertEffect) {
+            editor.close();
+            return;
+          }
+          const result = afterSrc ? { src: afterSrc } : cut.render();
           cut.edge = +trim.value;
           if (back) {
             rearCut = cut;
@@ -2084,6 +2152,9 @@ function edit(i = { type: "" }, queue = []) {
             preview.innerHTML = pic({photo: src, cutout: true});
             state("Front photo updated");
           }
+          prior[side] = original;
+          if (revertEffect) restoreCut[side] = revertEffect;
+          revertEffect = null;
           rollback = null;
           editor.close();
         } catch (err) {
@@ -2108,8 +2179,7 @@ function edit(i = { type: "" }, queue = []) {
     refine.hidden = !frontCut && !src && !(demo && Number.isInteger(i.tile));
     form.querySelector("#preview").disabled = processing || refine.hidden;
     rear.querySelectorAll("button").forEach(b => b.disabled = backBusy);
-    submit.disabled = processing || failed || backBusy || enhancing;
-    syncSparkles();
+    submit.disabled = processing || failed || backBusy;
   }
   el.removeRear.onclick = () => {
     prior[1] = restoreCut[1] = undefined;
