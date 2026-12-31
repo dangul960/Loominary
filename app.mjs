@@ -9,7 +9,7 @@ import {
   rank,
   learn,
   fitModel,
-  garmentHeat,
+  garmentHeat, garmentTraits,
   styleContext,
   direction,
   nearestCity,
@@ -27,6 +27,9 @@ const $ = (s) => document.querySelector(s),
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (x) => "&#" + x.charCodeAt(0) + ";");
 const paths = {
+  prev:"M15 5l-7 7 7 7", next:"M9 5l7 7-7 7",
+  water:"M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0c0-4-5-9-7-13ZM8 15q0 3 3 3",
+  wind:"M3 8h10a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-2-5M4 16h10a3 3 0 1 1-3 3",
   cold: "M12 2v20M3 7l18 10M3 17L21 7M9 4l3 3 3-3M9 20l3-3 3 3M3 11l4-2-1-4m12 14-1-4 4-2M6 19l1-4-4-2M18 5l-1 4 4 2",
   dislike:
     "M4 4l16 16M12 21l-9-9C-1 6 5 2 9 5M13 6C18 1 25 7 20 13l-2 2M15 18l-3 3",
@@ -187,7 +190,7 @@ let db,
   filter = "All",
   selecting = false,
   selected = [],
-  section = "All",
+  section = "Saved",
   request = 0;
 const item = (id) => s.items.find((i) => i.id === id),
   names = (ids) => ids.map((id) => esc(item(id)?.name)).join(" · ");
@@ -205,6 +208,7 @@ const context = (d = date) => ({
   code: 0,
   ...s.contexts[weekend(d)],
   ...s.contexts[d],
+  ...quickContext(s.contexts[d]?.quickDress),
   date: d,
   hour: d === day() ? new Date().getHours() : undefined,
   ...(["Casual", "Formal"].includes(tune)
@@ -350,7 +354,11 @@ async function load(mode) {
   reset();
   date = day();
   search = "";
-  filter = section = "All";
+  filter = "All";
+  section = "Saved";
+  garmentFilter = selectedDay = "";
+  calendarOpen = false;
+  month = day().slice(0,7);
   go("Today");
   refresh();
 }
@@ -565,6 +573,10 @@ const forms = [
     [3, "Formal"],
   ],
   yes = ["No", "Yes"];
+function quickContext(choice) {
+  if (choice === "gym") return {activity:"Exercise",form:1,code:0};
+  return ["1","2","3"].includes(choice) ? {form:+choice,code:+choice} : {};
+}
 function adjust(which) {
   let c = which
     ? {
@@ -597,7 +609,7 @@ function adjust(which) {
         date = day();
         reset();
         return save((x) => {
-          x.contexts[date] = { ...x.contexts[date], ...o };
+          x.contexts[date] = { ...x.contexts[date], ...o, quickDress:"" };
         });
       },
       "Apply",
@@ -940,11 +952,10 @@ function today() {
     (date === day()
       ? "Today"
       : d.toLocaleDateString(undefined, { weekday: "long" })) +
-    "</h1>" +
+    "</h1>" + (s.items.length ? dressControl(c) : "") +
     btn(
       d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
-        " · " +
-        esc(c.activity) +
+        " " +
         icon("Settings"),
       () => adjust(),
       "plain",
@@ -1043,59 +1054,520 @@ function rearPicture(piece) {
     : "";
 }
 function flipControl(ids) {
-  if (!ids.some(id => item(id).backPhoto || (demo && sampleBack(item(id))))) return "";
-  let back = false;
-  return btn(icon("flip"), () => {
-    back = !back;
-    const control = document.querySelector(".look .flipView");
-    control.classList.toggle("showingBack", back);
-    control.setAttribute("aria-label", back ? "Show outfit front" : "Show outfit back");
-    const grid = control.closest(".look").querySelector(".flat");
-    grid.querySelectorAll("button").forEach(button => {
-      const piece = item(button.dataset.piece);
-      const rear = back && rearPicture(piece);
-      button.innerHTML = rear || pic(piece) + (back ? '<span class="frontTag">Front</span>' : "");
-      button.setAttribute("aria-label", piece.name + (back ? rear ? ", back" : ", front only" : ""));
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches && (piece.backPhoto || (demo && sampleBack(piece))))
-        button.querySelector(".pic").animate(
-          [{transform:"perspective(500px) rotateY(80deg)"}, {transform:"none"}],
-          {duration:220, easing:"ease-out"},
-        );
-    });
-  }, "plain flipView", "Show outfit back");
-}
-function flatlay(ids) {
-  let display = [...ids].sort(
-    (a, b) =>
-      ["Top", "Dress", "Bottom", "Shoes", "Midlayer", "Coat"].indexOf(
-        item(a).type,
-      ) -
-      ["Top", "Dress", "Bottom", "Shoes", "Midlayer", "Coat"].indexOf(
-        item(b).type,
-      ),
+  if (!ids.some((id) => item(id).backPhoto || (demo && sampleBack(item(id)))))
+    return "";
+  return btn(
+    icon("flip"),
+    () => {
+      const control =
+        document.querySelector("dialog[open] .flipView") ||
+        document.querySelector(".look .flipView");
+      setFace(control, !control.classList.contains("showingBack"), true);
+    },
+    "plain flipView",
+    "Show outfit back",
   );
-  if (display.length > 3) display = ids;
+}
+function setFace(control, back, animate = false) {
+  if (!control) return;
+  control.classList.toggle("showingBack", back);
+  control.setAttribute(
+    "aria-label",
+    back ? "Show outfit front" : "Show outfit back",
+  );
+  const grid = control.closest(".look").querySelector(".flat");
+  grid.querySelectorAll("button").forEach((button) => {
+    const piece = item(button.dataset.piece);
+    const rear = back && rearPicture(piece);
+    button.innerHTML =
+      rear || pic(piece) + (back ? '<span class="frontTag">Front</span>' : "");
+    button.setAttribute(
+      "aria-label",
+      piece.name + (back ? (rear ? ", back" : ", front only") : ""),
+    );
+    if (
+      animate &&
+      motionOK() &&
+      (piece.backPhoto || (demo && sampleBack(piece)))
+    )
+      button
+        .querySelector(".pic")
+        .animate(
+          [
+            { transform: "perspective(500px) rotateY(80deg)" },
+            { transform: "none" },
+          ],
+          { duration: 220, easing: "ease-out" },
+        );
+  });
+}
+const shortDate = (d) =>
+  new Date(d + "T12:00").toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(d.slice(0, 4) !== day().slice(0, 4) && { year: "numeric" }),
+  });
+const motionOK = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+function pulse() {
+  if (motionOK() && typeof navigator.vibrate === "function")
+    navigator.vibrate(10);
+}
+function dressControl(c) {
   return (
-    '<div class="flat n' +
-    ids.length +
+    '<div class="dressChip">' +
+    icon("Wardrobe") +
+    sel("Dress code", "quickDress", c.quickDress || "", [
+      ["", "Auto"],
+      ...forms,
+      ["gym", "Gym"],
+    ]) +
+    "</div>"
+  );
+}
+function favorite(ids, stay = false) {
+  const saved = s.logs.find(
+    (l) => l.kind === "Saved" && key(l.ids) === key(ids),
+  );
+  return btn(
+    icon("heart"),
+    async () => {
+      pulse();
+      const rear = stay && !!$("#deck .showingBack");
+      if (stay) exact = ids;
+      if (saved) {
+        await save(
+          (x) => (x.logs = x.logs.filter((l) => l.id !== saved.id)),
+          "Removed from favorites",
+        );
+      } else {
+        await log(ids, "Saved");
+        if (motionOK()) {
+          const heart = [...document.querySelectorAll(".fav.loved")].find(
+            (b) => b.dataset.look === key(ids),
+          );
+          heart?.animate(
+            [
+              { transform: "scale(.85)" },
+              { transform: "scale(1.24)" },
+              { transform: "none" },
+            ],
+            { duration: 320 },
+          );
+        }
+      }
+      if (stay && $("#deck")) {
+        $("#deck").style.animation = "none";
+        if (rear) setFace($("#deck .flipView"), true);
+      }
+    },
+    "plain fav" + (saved ? " loved" : ""),
+    saved ? "Unsave" : "Favorite",
+  ).replace(
+    "<button ",
+    '<button data-look="' + esc(key(ids)) + '" aria-pressed="' + !!saved + '" ',
+  );
+}
+// Keep each slot stable across swaps. Larger pieces take the diagonal.
+function composition(ids, interactive = false) {
+  const order = [
+    "Top",
+    "Dress",
+    "Bottom",
+    "Midlayer",
+    "Coat",
+    "Shoes",
+    "Hat",
+    "Scarf",
+    "Gloves",
+    "Belt",
+    "Accessory",
+  ];
+  const sorted = [...ids].sort(
+    (a, b) => order.indexOf(item(a).type) - order.indexOf(item(b).type),
+  );
+  const n = ids.length;
+  const layout = [
+    [],
+    [[0, 0, 100, 100]],
+    [
+      [0, 0, 67, 65],
+      [39, 39, 61, 61],
+    ],
+    [
+      [0, 0, 62, 60],
+      [46, 22, 54, 76],
+      [2, 61, 43, 38],
+    ],
+    [
+      [1, 0, 49, 48],
+      [1, 47, 54, 52],
+      [50, 4, 50, 57],
+      [56, 60, 43, 38],
+    ],
+  ][n];
+  const cols = Math.ceil(Math.sqrt(n)),
+    rows = Math.ceil(n / cols);
+  return (
+    '<div class="arrangement ' +
+    (interactive ? "flat" : "miniLook") +
     '">' +
-    display
-      .map((id) =>
-        btn(
-          pic(item(id)),
+    sorted
+      .map((id, j) => {
+        const i = item(id);
+        const [x, y, w, h] = layout?.[j] || [
+          ((j % cols) * 100) / cols,
+          (Math.floor(j / cols) * 100) / rows,
+          100 / cols,
+          100 / rows,
+        ];
+        const pos =
+          'style="left:' +
+          x +
+          "%;top:" +
+          y +
+          "%;width:" +
+          w +
+          "%;height:" +
+          h +
+          '%"';
+        if (!interactive) {
+          // Avoid serializing the same full photo into every wear in a long history.
+          const image =
+            i.photo && i.cutout
+              ? '<div class="pic"><img loading="lazy" alt="" data-photo="' +
+                esc(id) +
+                '"></div>'
+              : pic(i);
+          return '<div class="slot" ' + pos + ">" + image + "</div>";
+        }
+        return btn(
+          pic(i),
           () => piece(id, ids),
-          locks.includes(id) ? "selected" : "",
-          item(id).name,
-        ).replace("<button ", '<button data-piece="' + esc(id) + '" '),
-      )
+          locks.includes(id) ? "slot selected" : "slot",
+          i.name,
+        ).replace(
+          "<button ",
+          "<button " + pos + ' data-piece="' + esc(id) + '" ',
+        );
+      })
       .join("") +
     "</div>"
   );
 }
+function hydrateLooks(container) {
+  const photos = new Map(s.items.map((i) => [i.id, i.photo]));
+  container
+    .querySelectorAll("img[data-photo]")
+    .forEach((img) => (img.src = photos.get(img.dataset.photo)));
+}
+function flatlay(ids) {
+  return composition(ids, true);
+}
+
+function itemView(i) {
+  const back = rearPicture(i);
+  const history = s.logs
+    .filter((l) => l.kind === "Worn" && l.ids.includes(i.id))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const traits = garmentTraits(i);
+  const tags = [
+    i.type,
+    i.color,
+    i.material,
+    traits.sport ? "Gym" : forms.find(([v]) => v === traits.form)?.[1],
+    i.weatherMode === "any"
+      ? "Any weather"
+      : i.season != null
+        ? ["Cold", "Cool", "Mild", "Warm", "Hot"][Math.round(i.season / 25)]
+        : "",
+    i.water === "Yes" && "Water resistant",
+    i.wind === "Yes" && "Wind resistant",
+  ].filter(Boolean);
+  const combos = history
+    .filter((l, j) => history.findIndex((a) => key(a.ids) === key(l.ids)) === j)
+    .slice(0, 6);
+  sheet(
+    i.name,
+    '<div class="portrait" tabindex="0" aria-label="Garment photos">' +
+      pic(i) +
+      back +
+      "</div>" +
+      (back
+        ? '<div class="faces">' +
+          ["Front", "Back"]
+            .map((label, n) =>
+              btn(
+                label,
+                () => {
+                  const strip = $(".portrait");
+                  strip.scrollTo({
+                    left: n * strip.clientWidth,
+                    behavior: motionOK() ? "smooth" : "auto",
+                  });
+                },
+                "plain",
+              ),
+            )
+            .join("") +
+          "</div>"
+        : "") +
+      '<div class="attributes">' +
+      tags.map((t) => "<span>" + esc(t) + "</span>").join("") +
+      "</div>" +
+      '<p class="lastWear">' +
+      (history.length
+        ? history.length +
+          (history.length === 1 ? " wear" : " wears") +
+          " · Last worn " +
+          shortDate(history[0].date)
+        : "Not worn yet") +
+      "</p>" +
+      btn(
+        icon("Outfits") + "Build outfit",
+        () => {
+          reset();
+          showAnother = true;
+          locks = [i.id];
+          go("Today");
+        },
+        "primary wide",
+      ) +
+      (combos.length
+        ? '<h3>Worn together</h3><div class="rail">' +
+          combos
+            .map((l) =>
+              btn(
+                composition(l.ids) + shortDate(l.date),
+                () => lookView(l),
+                "combo",
+                names(l.ids),
+              ),
+            )
+            .join("") +
+          "</div>"
+        : ""),
+  );
+  hydrateLooks(modal);
+  $("#sheetHeading").insertAdjacentHTML(
+    "afterend",
+    btn(icon("edit"), () => edit(i), "plain pencil", "Edit garment"),
+  );
+  if (back) {
+    const strip = $(".portrait");
+    strip.onscroll = () =>
+      document
+        .querySelectorAll(".faces button")
+        .forEach((b, j) =>
+          b.setAttribute(
+            "aria-pressed",
+            String(j === Math.round(strip.scrollLeft / strip.clientWidth)),
+          ),
+        );
+    strip.onscroll();
+  }
+}
+let garmentFilter = "",
+  month = "",
+  selectedDay = "",
+  calendarOpen = false;
+function lookView(l) {
+  const worn = l.kind === "Worn";
+  sheet(
+    (worn ? "Worn " : "Saved ") + shortDate(l.date),
+    '<div class="look previewLook"><div class="line">' +
+      flipControl(l.ids) +
+      favorite(l.ids) +
+      "</div>" +
+      flatlay(l.ids) +
+      '</div><p class="lookNames">' +
+      names(l.ids) +
+      "</p>" +
+      (worn ? wearButtons(l) : "") +
+      btn(
+        icon("Today") + "Recreate today",
+        () => {
+          if (!rank(s, { ...context(), exact: l.ids }, getWeather())[0]) {
+            toast("Check today's dress code or edit the outfit.");
+            return;
+          }
+          reset();
+          exact = l.ids;
+          showAnother = true;
+          go("Today");
+        },
+        "primary wide",
+      ) +
+      btn(icon("copy") + "Build variation", () => builder(l.ids), "wide") +
+      '<div class="recordActions">' +
+      btn(icon("edit") + "Edit", () => builder(l.ids, l), "plain") +
+      btn(
+        icon("trash") + "Remove",
+        () => {
+          if (confirm("Remove this record and its feedback?"))
+            return save((x) => {
+              x.logs = x.logs.filter((a) => a.id !== l.id);
+              x.feedback = x.feedback.filter((a) => a.log !== l.id);
+            });
+        },
+        "plain danger",
+      ) +
+      "</div>",
+  );
+}
+function wearCalendar(logs) {
+  const [year, m] = month.split("-").map(Number);
+  const first = new Date(year, m - 1, 1);
+  const days = new Date(year, m, 0).getDate();
+  function shift(step) {
+    const next = new Date(year, m - 1 + step, 1);
+    month =
+      next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0");
+    selectedDay = "";
+    render();
+  }
+  const dates = new Set(logs.map((l) => l.date));
+  return (
+    '<section class="month"><div class="row">' +
+    btn(icon("prev"), () => shift(-1), "plain", "Previous month") +
+    "<b>" +
+    first.toLocaleDateString(undefined, { month: "long", year: "numeric" }) +
+    "</b>" +
+    (month < day().slice(0, 7)
+      ? btn(icon("next"), () => shift(1), "plain", "Next month")
+      : '<span style="width:42px"></span>') +
+    '</div><div class="dates">' +
+    [..."SMTWTFS"].map((d) => "<small>" + d + "</small>").join("") +
+    "<span></span>".repeat(first.getDay()) +
+    Array.from({ length: days }, (_, j) => {
+      const d = month + "-" + String(j + 1).padStart(2, "0");
+      return dates.has(d)
+        ? btn(
+            String(j + 1),
+            () => {
+              selectedDay = selectedDay === d ? "" : d;
+              render();
+            },
+            selectedDay === d ? "on" : "marked",
+            shortDate(d),
+          )
+        : "<span>" + (j + 1) + "</span>";
+    }).join("") +
+    "</div></section>"
+  );
+}
+function outfits() {
+  if (!item(garmentFilter)) garmentFilter = "";
+  let logs = s.logs
+    .filter(
+      (l) =>
+        l.kind === section && (!garmentFilter || l.ids.includes(garmentFilter)),
+    )
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const worn = section === "Worn";
+  const calendar = worn && calendarOpen;
+  const bar =
+    '<div class="row"><h1>Outfits</h1>' +
+    btn(icon("plus"), () => builder(), "plain round", "Build") +
+    '</div><div class="collectionBar"><div class="segments">' +
+    ["Saved", "Worn"]
+      .map((k) =>
+        btn(
+          k,
+          () => {
+            section = k;
+            selectedDay = "";
+            render();
+          },
+          k === section ? "on" : "",
+        ).replace(
+          "<button ",
+          '<button aria-pressed="' + (k === section) + '" ',
+        ),
+      )
+      .join("") +
+    "</div>" +
+    btn(
+      icon("calendar"),
+      () => {
+        calendarOpen = !calendar;
+        section = "Worn";
+        selectedDay = "";
+        month = day().slice(0, 7);
+        render();
+      },
+      calendar ? "on" : "plain",
+      "Wear calendar",
+    ) +
+    btn(
+      icon("Settings"),
+      () =>
+        sheet(
+          "Filter outfits",
+          sel("Garment", "garment", garmentFilter, [
+            ["", "All pieces"],
+            ...s.items.map((i) => [i.id, i.name]),
+          ]),
+          (o) => {
+            garmentFilter = o.garment;
+            selectedDay = "";
+            go("Outfits");
+          },
+          "Apply",
+        ),
+      garmentFilter ? "on" : "plain",
+      "Filter outfits",
+    ) +
+    "</div>" +
+    (garmentFilter
+      ? btn(
+          esc(item(garmentFilter).name) + icon("close"),
+          () => {
+            garmentFilter = "";
+            render();
+          },
+          "tiny",
+        )
+      : "") +
+    (calendar ? wearCalendar(logs) : "");
+  if (calendar)
+    logs = logs.filter((l) =>
+      selectedDay ? l.date === selectedDay : l.date.startsWith(month),
+    );
+  return (
+    bar +
+    (logs.length
+      ? '<div class="lookGrid">' +
+        logs
+          .map(
+            (l) =>
+              "<article>" +
+              btn(
+                composition(l.ids) + "<span>" + shortDate(l.date) + "</span>",
+                () => lookView(l),
+                "outfitTile",
+                l.ids.map((id) => item(id).name).join(", ") +
+                  ", " +
+                  shortDate(l.date),
+              ) +
+              favorite(l.ids) +
+              "</article>",
+          )
+          .join("") +
+        "</div>"
+      : '<div class="emptyCollection">' +
+        icon(worn ? "calendar" : "heart") +
+        "<p>" +
+        (garmentFilter || calendar
+          ? "No matching outfits."
+          : worn
+            ? "Mark an outfit worn to see it here."
+            : "Heart an outfit to keep it here.") +
+        "</p></div>")
+  );
+}
 function card(r, c, w, undo) {
-  const saved = s.logs.find((l) => l.kind === "Saved" && key(l.ids) === r.k);
   const label =
-    r.notice || (change?.reason === "Style" ? "New combination" : "Your outfit");
+    r.notice || (change?.reason === "Style" ? "New combination" : "");
   return (
     '<article class="look" id="deck" tabindex="0" aria-label="Recommended outfit. Left for too cold, right for too hot, up for a similar outfit, down for not my style.">' +
     '<div class="row"><h2>' +
@@ -1103,24 +1575,10 @@ function card(r, c, w, undo) {
     '</h2><div class="line">' +
     undo +
     flipControl(r.ids) +
-    btn(
-      icon("heart"),
-      () =>
-        saved
-          ? save(
-              (x) => (x.logs = x.logs.filter((l) => l.id !== saved.id)),
-              "Removed from favorites",
-            )
-          : log(r.ids, "Saved"),
-      saved ? "plain loved stamp" : "plain",
-      saved ? "Unsave" : "Favorite",
-    ) +
+    favorite(r.ids, true) +
     btn(icon("more"), () => options(r, c, w), "plain more", "Outfit options") +
     "</div></div>" +
     flatlay(r.ids) +
-    '<div class="caption">' +
-    names(r.ids) +
-    "</div>" +
     '<span id="motion" aria-hidden="true"></span></article>' +
     '<div class="gestures">' +
     btn("← Too cold", () => swipe("Cold"), "plain") +
@@ -1131,6 +1589,7 @@ function card(r, c, w, undo) {
     btn(
       icon("check") + "Wear this",
       async () => {
+        pulse();
         await log(r.ids, "Worn", true, day());
         clearSession();
         render();
@@ -1244,6 +1703,7 @@ async function swipe(reason) {
         return;
       }
     }
+    pulse();
     motion(deck, reason);
     let animation = deck.animate?.(
       [
@@ -1498,7 +1958,18 @@ function piece(id, ids) {
       seen.push(key(ids));
       regen++;
       change = null;
+      const rear = !!$(".look .showingBack");
+      pulse();
       go("Today");
+      const deck = $("#deck");
+      if (deck) {
+        deck.style.animation = "none";
+        if (rear) setFace($("#deck .flipView"),true);
+        const target = [...deck.querySelectorAll(".slot")].find(b=>b.dataset.piece===r.replacement);
+        if (motionOK()) target?.querySelector(".pic").animate(
+          [{opacity:0,transform:"translateY(10px) scale(.94)"},{opacity:1,transform:"none"}],
+          {duration:260,easing:"ease-out"});
+      }
     } finally {
       inFlight = false;
     }
@@ -1506,7 +1977,7 @@ function piece(id, ids) {
   sheet(
     i.name,
     (swaps.length
-      ? '<h3>Swap piece</h3><div class="grid swaps">' +
+      ? '<h3>Swap piece</h3><div class="rail swaps">' +
         swaps
           .map((r, n) => {
             const next = item(r.replacement);
@@ -1815,7 +2286,7 @@ function edit(i = { type: "" }, queue = []) {
       ]
         .map(
           ([k, label]) =>
-            '<label><input type="checkbox" name="' +
+            '<label>' + icon(k) + '<input type="checkbox" name="' +
             k +
             '" value="Yes" ' +
             (i[k] === "Yes" ? "checked" : "") +
@@ -1910,6 +2381,18 @@ function edit(i = { type: "" }, queue = []) {
   el.takeBack.onclick = () => el.rearCamera.click();
   el.pickFront.onclick = () => el.photos.click();
   el.pickBack.onclick = () => el.rearFile.click();
+  const palette = {Black:"#232229",Charcoal:"#615f68",White:"#fff",Ivory:"#f2e6cf",Tan:"#c79e79",Brown:"#785042",Navy:"#263653",Blue:"#5985bd",Green:"#507260",Red:"#bb4143",Pink:"#eab5c6",Purple:"#9063ad"};
+  el.color.closest(".fields").insertAdjacentHTML("afterend", '<div class="palette">' +
+    Object.entries(palette).map(([name,color])=>'<button type="button" style="--sample:'+color+'" aria-label="'+name+'"></button>').join("")+'</div>');
+  const samples = form.querySelectorAll(".palette button");
+  function syncPalette() {
+    samples.forEach(b=>b.setAttribute("aria-pressed",String(b.ariaLabel.toLowerCase()===el.color.value.trim().toLowerCase())));
+  }
+  samples.forEach(b=>b.onclick=()=>{
+    el.color.value=b.ariaLabel;
+    el.color.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  syncPalette();
   const scale = $("#seasonScale");
   function showScale() {
     scale.hidden = el.weatherMode.value !== "specific";
@@ -2207,6 +2690,8 @@ function edit(i = { type: "" }, queue = []) {
   el.expandRear.onclick = el.rearPreview.onclick = () => viewPhoto(true);
   function showRear(message = "") {
     const preview = rearPicture({ ...i, photo: src, backPhoto });
+    rear.classList.toggle("processing",backBusy);
+    form.querySelector("#front").classList.toggle("processing",processing);
     if (backBusy) message = "Processing…";
     rear.querySelector("#rearPreview").innerHTML = preview;
     rear.querySelector("small").textContent = message;
@@ -2308,6 +2793,7 @@ function edit(i = { type: "" }, queue = []) {
           .forEach((r) => (r.checked = false));
       } else el.namedItem(key).value = values[key];
     }
+    syncPalette();
     showScale();
     showSimilar();
   }
@@ -2417,6 +2903,7 @@ function edit(i = { type: "" }, queue = []) {
     start(list);
   };
   category.onchange = el.color.oninput = () => {
+    syncPalette();
     if (suggestion) applyHints();
   };
   if (!queue.length && i.photo && !i.cutout) {
@@ -2591,7 +3078,7 @@ function tiles() {
             icon("check") +
             "</span>",
           () => {
-            if (!selecting) return edit(i);
+            if (!selecting) return itemView(i);
             selected = toggle(selected, i.id);
             if (!selected.length) selecting = false;
             syncSelection();
@@ -2857,123 +3344,128 @@ function feedback(ids) {
   );
 }
 function personalSummary(m, c, w) {
-  let outside = offset(
-      m,
-      "Outside",
-      c.activity,
-      w ? (w.cold + w.hot) / 2 : null,
-    ),
-    inside = offset(m, "Indoors", c.activity, +c.room);
-  let direction = (v) =>
-    Math.abs(v) < 0.1 ? "balanced" : v > 0 ? "warmer" : "cooler";
-  const profile = styleContext(c),
-    prefix = profile + " · ";
-  let traits = Object.entries(m)
-    .filter(([key]) => key.startsWith(prefix))
-    .map(([key, value]) => [key.slice(prefix.length), value])
-    .filter(
-      ([k, v]) => /^(Material|Color|Fit|Pattern|Formality) /.test(k) && Math.abs(v) > 0.15,
-    )
-    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
-    .slice(0, 4);
-  const signals = s.feedback.filter((e) => e.worn).length,
-    swaps = s.feedback.filter((e) => e.reason === "Swap").length,
-    impressions = s.feedback.length - signals - swaps;
-  if (
-    !s.feedback.length &&
-    !s.logs.some((l) => l.features && l.kind === "Worn")
-  )
-    return '<section class="panel"><h3>Your preferences</h3><p>Swipe on a suggestion or mark an outfit worn to start personalizing your picks.</p></section>';
-  return (
-    '<section class="panel"><h3>Your preferences</h3><p>' +
-    esc(profile) +
-    " · " +
-    direction(outside) +
-    " outside, " +
-    direction(inside) +
-    " indoors.</p>" +
-    traits
-      .map(
-        ([k, v]) =>
-          '<span class="badge">' +
-          (v > 0 ? "More " : "Less ") +
-          esc(k.split(" ").slice(1).join(" ")) +
-          "</span> ",
-      )
-      .join("") +
-    (s.feedback.length
-      ? "<p>" +
-        [
-          signals &&
-            signals + (signals === 1 ? " wear rating" : " wear ratings"),
-          swaps && swaps + (swaps === 1 ? " swap" : " swaps"),
-          impressions &&
-            impressions +
-              (impressions === 1 ? " first impression" : " first impressions"),
-        ]
-          .filter(Boolean)
-          .join(" · ") +
-        "</p>"
-      : "") +
-    "</section>"
+  const notes = [];
+  function note(symbol, title, text) {
+    notes.push(
+      '<div class="learning">' +
+        icon(symbol) +
+        "<div><b>" +
+        esc(title) +
+        "</b><p>" +
+        esc(text) +
+        "</p></div></div>",
+    );
+  }
+  const ratings = s.feedback.filter(
+    (e) => !e.item && ["Cold", "Hot"].includes(e.reason),
   );
-}
-function outfits() {
-  let logs = s.logs.filter((l) => section === "All" || l.kind === section);
+  const outside = w ? (w.cold + w.hot) / 2 : null;
+  for (const zone of ["Outside", "Indoors"]) {
+    const delta = offset(
+      m,
+      zone,
+      c.activity,
+      zone === "Outside" ? outside : +c.room,
+    );
+    const count = ratings.filter(
+      (e) => e.zone === zone && e.reason === (delta > 0 ? "Cold" : "Hot"),
+    ).length;
+    if (count >= 2 && Math.abs(delta) > 0.15)
+      note(
+        delta > 0 ? "cold" : "sun",
+        zone === "Outside" ? "Outdoors" : "Indoors",
+        "I’m choosing " +
+          (delta > 0 ? "warmer" : "lighter") +
+          " outfits after " +
+          count +
+          " “too " +
+          (delta > 0 ? "cold" : "hot") +
+          "” ratings.",
+      );
+  }
+  const last = s.feedback.at(-1);
+  if (
+    !notes.length &&
+    last &&
+    !last.item &&
+    ["Cold", "Hot"].includes(last.reason)
+  )
+    note(
+      last.reason === "Cold" ? "cold" : "sun",
+      "Temperature adjustment",
+      "Your last rating nudges similar days toward " +
+        (last.reason === "Cold" ? "warmer" : "lighter") +
+        " outfits.",
+    );
+  if (
+    last?.reason === "Style" &&
+    !last.item &&
+    (m["pair " + key(last.ids)] || 0) < 0
+  )
+    note(
+      "dislike",
+      "Style feedback",
+      "I’m less likely to suggest " +
+        last.ids.map((id) => item(id).name).join(" + ") +
+        " together.",
+    );
+  const scores = Object.entries(m).sort((a, b) => b[1] - a[1]);
+  const pair = scores.find(
+    ([k, v]) =>
+      k.startsWith("match ") &&
+      v > 0.35 &&
+      k
+        .slice(6)
+        .split("|")
+        .every((id) => item(id)),
+  );
+  if (pair) {
+    const [a, b] = pair[0].slice(6).split("|").map(item);
+    note("Outfits", "A pairing I favor", a.name + " with " + b.name + ".");
+  }
+  const scope = styleContext(c);
+  const prefix = scope + " · ";
+  const trait = scores
+    .filter(
+      ([k, v]) =>
+        k.startsWith(prefix) &&
+        /^(Color|Material) /.test(k.slice(prefix.length)) &&
+        Math.abs(v) > 0.3,
+    )
+    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+  if (trait) {
+    const value = trait[0].slice(prefix.length).split(" ").slice(1).join(" ");
+    note(
+      "sparkle",
+      scope + " picks",
+      "I give " +
+        value +
+        " pieces " +
+        (trait[1] > 0 ? "more" : "less") +
+        " weight for this occasion.",
+    );
+  }
+  const swap = [...s.feedback]
+    .reverse()
+    .find((e) => e.reason === "Swap" && item(e.to) && item(e.from));
+  if (swap)
+    note(
+      "flip",
+      "Last swap",
+      "You chose " + item(swap.to).name + " over " + item(swap.from).name + ".",
+    );
+  if (!notes.length)
+    note(
+      "sparkle",
+      "Still learning",
+      s.feedback.length || s.logs.some((l) => l.kind === "Worn" && l.features)
+        ? "I’m using your choices. I’ll show patterns as they repeat."
+        : "Swipe, swap a piece or wear a look to personalize your suggestions.",
+    );
   return (
-    '<div class="row"><h1>Outfits</h1>' +
-    btn(icon("plus"), () => builder(), "plain round", "Build") +
-    '</div><div class="scroll">' +
-    ["All", "Saved", "Worn"]
-      .map((k) =>
-        btn(
-          k,
-          () => {
-            section = k;
-            render();
-          },
-          section === k ? "on" : "",
-        ),
-      )
-      .join("") +
-    "</div>" +
-    (logs
-      .map(
-        (l) =>
-          '<section class="panel"><div class="row"><span class="badge">' +
-          esc(l.kind) +
-          "</span>" +
-          esc(l.date) +
-          '</div><div class="line">' +
-          l.ids
-            .map((id) => '<div class="thumb">' + pic(item(id)) + "</div>")
-            .join("") +
-          "</div>" +
-          names(l.ids) +
-          (l.kind === "Worn" ? wearButtons(l) : "") +
-          '<div class="line">' +
-          (l.kind === "Worn"
-            ? ""
-            : btn(icon("check") + "Wear today", () =>
-                log(l.ids, "Worn", false, day()),
-              )) +
-          btn(icon("edit"), () => builder(l.ids, l), "plain", "Edit") +
-          btn(icon("copy"), () => builder(l.ids), "plain", "Duplicate") +
-          btn(
-            icon("trash"),
-            () => {
-              if (confirm("Remove this record and its feedback?"))
-                return save((x) => {
-                  x.logs = x.logs.filter((a) => a.id !== l.id);
-                  x.feedback = x.feedback.filter((a) => a.log !== l.id);
-                });
-            },
-            "plain",
-            "Remove",
-          ) +
-          "</div></section>",
-      )
-      .join("") || "<p>Save a favorite or confirm a wear to see it here.</p>")
+    '<section class="panel lessons"><h2>What I’ve learned</h2>' +
+    notes.join("") +
+    "</section>"
   );
 }
 function rate(n, d) {
@@ -3015,6 +3507,7 @@ function insights() {
       ? "<small>Your demo preferences are saved separately on this device.</small>"
       : "") +
     personalSummary(model, context(day()), getWeather(day())) +
+    "<details><summary>More insights</summary>" +
     '<div class="grid">' +
     stats
       .map(
@@ -3027,7 +3520,6 @@ function insights() {
       )
       .join("") +
     "</div>" +
-    "<details><summary>More insights</summary>" +
     (Object.keys(counts).length ? "<h3>Temperature feedback</h3>" : "") +
     Object.entries(counts)
       .map(([k, v]) => esc(k) + " · " + v + "<br>")
@@ -3281,6 +3773,28 @@ function dismiss(dialog) {
 }
 // Only dismiss the top dialog when the entire tap lands on its backdrop.
 for (const dialog of [modal, prefs]) {
+  let startY;
+  dialog.addEventListener("pointerdown", e=>{
+    if (!e.isPrimary || e.button!==0 || e.target.closest("button,input,select") ||
+        !dialog.firstElementChild?.contains(e.target)) return;
+    startY=e.clientY;
+    dialog.classList.add("dragSheet");
+    dialog.setPointerCapture(e.pointerId);
+  });
+  dialog.addEventListener("pointermove", e=>{
+    if (startY!=null && e.isPrimary) dialog.style.translate="0 "+Math.max(0,e.clientY-startY)+"px";
+  });
+  function finishDrag(e) {
+    if (startY==null || !e.isPrimary) return;
+    const dy=e.clientY-startY;
+    startY=undefined;
+    dialog.classList.remove("dragSheet");
+    dialog.style.translate="";
+    if (dy>75 && e.type==="pointerup") dismiss(dialog);
+    else if (dy>0 && motionOK()) dialog.animate([{translate:"0 "+dy+"px"},{translate:"none"}],{duration:140});
+  }
+  dialog.addEventListener("pointerup",finishDrag);
+  dialog.addEventListener("pointercancel",finishDrag);
   let startedOutside = false;
   function outside(e) {
     if (e.target !== dialog) return false;
@@ -3330,7 +3844,14 @@ function render() {
     tab === "Wardrobe"
       ? btn("Keep your pieces safe · Export backup", backup, "wide")
       : "");
+  if (tab === "Outfits") hydrateLooks(main);
   if ($("#deck")) bindDeck($("#deck"));
+  const dress = $(".dressChip select");
+  if (dress) dress.onchange = async () => {
+    const quickDress = dress.value;
+    reset();
+    await save(x=>{x.contexts[date]={...x.contexts[date],quickDress};});
+  };
   if (
     tab === "Today" &&
     date === day() &&
