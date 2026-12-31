@@ -2255,3 +2255,83 @@ dialog.cutEditor[open] {
 }
 .cutEditor #removePolish { align-self: center; }
 .cutStage:has(#comparison:not([hidden])) { background: white; }
+
+/* Item sheet */
+#sheet:has(.pieceForm) { padding: 16px; max-height: 94dvh; }
+.piecePhotos, .pieceForm .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 10px;
+}
+.piecePhotos { margin: 10px 0 4px; }
+.piecePhotos .emptyFace { display: flex; flex-direction: column; }
+.emptyFace .photoSource { flex: 1; }
+.photoCard {
+  position: relative;
+  background: white;
+  color: #463650;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.sideLabel {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 9px 12px 0;
+}
+.pieceForm .photoCard button {
+  border: none;
+  min-height: 40px;
+  min-width: 38px;
+  padding: 0;
+  background: transparent;
+  color: #463650;
+}
+.photoCard button svg { width: 18px; height: 18px; }
+.pieceForm .pieceImage { width: 100%; display: block; border-radius: 0; }
+.photoCard .pic { width: 100%; background: white; border-radius: 0; }
+.photoCard .pic img { mix-blend-mode: normal; }
+.photoSource, .imageTools { display: flex; justify-content: center; align-items: center; }
+.photoCard:not(.emptyFace) .imageTools {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+}
+.photoCard:not(.emptyFace) .sideLabel { height: 40px; padding-top: 13px; }
+.photoSource { border-top: 1px solid #f2edf5; }
+.pieceForm .photoSource button { flex: 1; }
+.pieceForm .emptyFace { background: var(--surface); color: var(--sub); border-style: dashed; }
+.emptyFace .photoSource { min-height: 82px; border: 0; gap: 8px; }
+.pieceForm .emptyFace .photoSource button {
+  flex: 0 0 44px;
+  background: var(--line);
+  color: var(--text);
+  height: 44px;
+  border-radius: 50%;
+}
+.photoCard small:not(:empty) { display:block; margin: 4px 8px 8px; font-size: 12px; color: inherit; }
+.photoCard small:empty { display:none; }
+.pieceForm label { margin: 8px 0 0; font-size: 13px; min-width: 0; }
+.pieceForm :is(select,input[type=text]) { min-width: 0; width: 100%; padding: 9px 10px; min-height: 42px; }
+.pieceForm .weatherChoice { margin: 12px 0 0; }
+.pieceForm .weatherChoice label, .pieceForm .resistance label { margin: 0; }
+.pieceForm .resistance { margin: 6px 0; }
+.pieceFooter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  background: var(--surface);
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+}
+.pieceFooter button { margin: 0; padding: 0 10px; min-height: 45px; font-size: 14px; }
+.pieceFooter .primary { flex: 1; width: auto; }
+.pieceFooter .deletePiece { order: -1; width: 44px; }
+@media (max-width: 370px) {
+  .pieceForm .photoCard button { min-width: 33px; }
+  .photoCard .sideLabel { padding-left: 6px; }
+  .pieceFooter button { padding-inline: 6px; }
+}

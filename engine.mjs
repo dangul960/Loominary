@@ -126,6 +126,13 @@ export function migrate(o) {
     )
   )
     throw Error("Invalid profile fields");
+  // Worn looks, including earlier reports, should teach the same core pieces as a swipe.
+  const core = new Set(o.items
+    .filter(i => ["Top", "Bottom", "Dress", "Midlayer", "Coat"].includes(i.type))
+    .map(i => i.id));
+  for (const e of o.feedback)
+    if (e.worn && e.reason === "Style" && !e.item && !e.coreIds)
+      e.coreIds = e.ids.filter(id => core.has(id));
   // Retired fabric choices are now plain cotton, including in saved history.
   const cotton = (v) =>
     typeof v === "string" && /^\s*(cotton jersey|woven cotton)\s*$/i.test(v)
@@ -933,7 +940,7 @@ export function rank(s, c, w, locks = [], skip = [], seen = [], date = day()) {
       const similar = allowed.filter(
         (r) => sign * (r.total - priorHeat) >= -0.001,
       );
-      list = better.length ? better : similar.length ? similar : allowed;
+      list = better.length ? better : similar;
       for (let r of list) {
         let delta = sign * (r.total - priorHeat);
         r.notice =

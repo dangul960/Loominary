@@ -1005,3 +1005,30 @@ test("touch-up trims backdrop slivers without eating fabric", () => {
   assert.equal(a(100, 150), 255);
   assert.equal(a(199, 150), 255);
 });
+
+test("temperature corrections never reverse direction when choices run out", () => {
+  const state = { ...fresh(), items: [
+    g("thin", "Top", 1), g("thick", "Top", 2), g("pants", "Bottom", 1),
+  ] };
+  for (const [reason, top] of [["Cold", "thick"], ["Hot", "thin"]]) {
+    const ids = [top, "pants"];
+    const next = rank(state, { ...c, change: { reason, ids } }, wx(17), [], [], [key(ids)]);
+    assert.deepEqual(next, []);
+  }
+});
+
+test("worn style feedback learns core pieces on reload and reverses on undo", () => {
+  const ids = ["tee", "pants", "boots"];
+  const state = { ...fresh(), items: s.items, logs: [
+    { id: "wear", kind: "Worn", date: day(), ids, features: {} },
+  ] };
+  const before = fitModel(state);
+  state.feedback.push({ id: "rating", ids, reason: "Style", worn: true, log: "wear" });
+  const restored = migrate(JSON.parse(JSON.stringify(state)));
+  const m = fitModel(restored).weights;
+  assert(m["pair " + key(ids)] < m["item tee"]);
+  assert(m["item tee"] < 0 && m["item pants"] < 0);
+  assert.equal(m["item boots"], undefined);
+  restored.feedback.pop();
+  assert.deepEqual(fitModel(restored), before);
+});

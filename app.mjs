@@ -42,6 +42,7 @@ const paths = {
   sun: "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
   moon: "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
   system: "M8 3h8q2 0 2 2v14q0 2-2 2H8q-2 0-2-2V5q0-2 2-2ZM11 18h2",
+  expand: "M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
   edit: "M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4",
   copy: "M9 9h12v12H9zM5 15H3V3h12v2",
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
@@ -1011,7 +1012,9 @@ function today() {
     return (
       head +
       '<section class="panel empty"><h2>' +
-      (seen.length ? "You’ve seen every match" : "No matching outfit") +
+      (change?.reason === "Cold" ? "No warmer match" :
+        change?.reason === "Hot" ? "No cooler match" :
+        seen.length ? "You’ve seen every match" : "No matching outfit") +
       "</h2><p>" +
       (seen.length
         ? "Your feedback is saved. Revisit earlier looks or add another piece."
@@ -1668,7 +1671,7 @@ function bindCutStage(editor, checkpoint, draw, paint, remember) {
     ring.hidden = false;
     if (temporary) fade = setTimeout(() => ring.hidden = true, 1000);
   }
-  size.oninput = size.onpointerdown = () => showRing(center(), true);
+  if (size) size.oninput = size.onpointerdown = () => showRing(center(), true);
   function pair() {
     const [a, b] = fingers.values();
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2,
@@ -1729,6 +1732,28 @@ function bindCutStage(editor, checkpoint, draw, paint, remember) {
   return fit;
 }
 
+function photoCard(back) {
+  const side = back ? "Back" : "Front";
+  const action = (id, symbol, label) =>
+    `<button type="button" id="${id}" aria-label="${label}" title="${label}">${icon(symbol)}</button>`;
+  return `<section class="photoCard" id="${back ? "rear" : "front"}">
+    <span class="sideLabel">${side}</span>
+    <button type="button" class="pieceImage" id="${back ? "rearPreview" : "preview"}" aria-label="View ${side.toLowerCase()} photo"></button>
+    <div class="imageTools">
+      ${action(back ? "editRear" : "refine","edit","Edit "+side.toLowerCase()+" photo")}
+      ${action(back ? "expandRear" : "expandFront","expand","Expand "+side.toLowerCase()+" photo")}
+    </div>
+    <div class="photoSource">
+      ${action(back ? "takeBack" : "takeFront","camera","Take "+side.toLowerCase()+" photo")}
+      ${action(back ? "pickBack" : "pickFront","photos","Choose "+side.toLowerCase()+" photo")}
+      ${back ? action("removeRear","trash","Remove back photo") : action("cancelCut","undo","Discard new photo")}
+    </div>
+    <input hidden type="file" accept="image/*" capture="environment" id="${back ? "rearCamera" : "camera"}">
+    <input hidden type="file" accept="image/*" id="${back ? "rearFile" : "photos"}">
+    <small role="status" ${back ? "" : 'id="cutStatus"'}></small>
+  </section>`;
+}
+
 function edit(i = { type: "" }, queue = []) {
   let files = queue,
     backPhoto = i.backPhoto, backBusy = false,
@@ -1738,55 +1763,17 @@ function edit(i = { type: "" }, queue = []) {
     failed = false;
   sheet(
     i.id ? "Edit piece" : "Add clothes",
-    '<div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge front photo" id="preview">' +
-      pic(i) +
-      '</button></div><div class="line capture">' +
-      btn(
-        icon("camera") + "Camera",
-        () => el.camera.click(),
-        "",
-        "Take photo",
+    '<div class="piecePhotos">' + photoCard(false) + photoCard(true) + '</div>' +
+      input("Name", "name", i.name, "text", 'maxlength="100"') +
+      fields(sel("Category", "type", i.type, [["", "Choose"], ...types]),
+        garmentChoice("Fabric", "material", i.material, fabrics)) +
+      input(
+        "Custom fabric",
+        "customFabric",
+        i.material || "",
+        "text",
+        'maxlength="60" placeholder="Enter fabric"',
       ) +
-      btn(
-        icon("photos") + "Photos",
-        () => el.photos.click(),
-        "",
-        i.id ? "Choose photo" : "Choose photos",
-      ) +
-      '<input hidden type="file" accept="image/*" capture="environment" id="camera">' +
-      '<input hidden type="file" id="photos" accept="image/*" ' +
-      (i.id ? "" : "multiple") +
-      '></div><small>Lay one piece flat on a contrasting surface.</small><p role="status" id="cutStatus"></p><div class="line">' +
-      '<button type="button" id="refine" hidden>Edit front photo</button>' +
-      '<button type="button" id="cancelCut" hidden>Discard new photo</button></div>' +
-      '<details id="rear"><summary></summary><div class="photoActions"><button type="button" class="mini photoZoom" aria-label="Enlarge back photo" id="rearPreview"></button></div><button type="button" id="editRear" hidden>Edit back photo</button>' +
-      '<div class="line capture">' +
-      btn(icon("camera")+"Camera", () => el.rearCamera.click(), "", "Take back photo") +
-      btn(icon("photos")+"Photos", () => el.rearFile.click(), "", "Choose back photo") +
-      '<button type="button" id="removeRear" aria-label="Remove back photo">'+icon("trash")+'</button></div>' +
-      '<input hidden id="rearCamera" type="file" accept="image/*" capture="environment"><input hidden id="rearFile" type="file" accept="image/*">' +
-      '<small role="status"></small></details>' +
-      input("Name (optional)", "name", i.name, "text", 'maxlength="100"') +
-      sel("Category", "type", i.type, [["", "Choose category"], ...types]) +
-      '<fieldset class="weatherChoice"><legend>When do you wear it?</legend><div>' +
-      [
-        ["any", "Any weather"],
-        ["specific", "By temperature"],
-      ]
-        .map(
-          ([value, title]) =>
-            '<label><input type="radio" required name="weatherMode" value="' +
-            value +
-            '" ' +
-            (i.weatherMode === value ? "checked" : "") +
-            "><span>" +
-            title +
-            "</span></label>",
-        )
-        .join("") +
-      '</div><div id="seasonScale" hidden><div class="row"><span>Cold</span><output></output><span>Hot</span></div><input aria-label="Preferred weather" type="range" name="season" min="0" max="100" step="1" value="' +
-      (i.season ?? 50) +
-      '"></div></fieldset>' +
       fields(
         input(
           "Color",
@@ -1802,14 +1789,25 @@ function edit(i = { type: "" }, queue = []) {
           ["gym", "Gym"],
         ]),
       ) +
-      garmentChoice("Fabric", "material", i.material, fabrics) +
-      input(
-        "Custom fabric",
-        "customFabric",
-        i.material || "",
-        "text",
-        'maxlength="60" placeholder="Enter fabric"',
-      ) +
+      '<fieldset class="weatherChoice"><legend>Weather</legend><div>' +
+      [
+        ["any", "Any weather"],
+        ["specific", "Temperature"],
+      ]
+        .map(
+          ([value, title]) =>
+            '<label><input type="radio" required name="weatherMode" value="' +
+            value +
+            '" ' +
+            (i.weatherMode === value ? "checked" : "") +
+            "><span>" +
+            title +
+            "</span></label>",
+        )
+        .join("") +
+      '</div><div id="seasonScale" hidden><div class="row"><span>Cold</span><output></output><span>Hot</span></div><input aria-label="Preferred weather" type="range" name="season" min="0" max="100" step="1" value="' +
+      (i.season ?? 50) +
+      '"></div></fieldset>' +
       '<div class="resistance">' +
       [
         ["water", "Water resistant"],
@@ -1830,19 +1828,19 @@ function edit(i = { type: "" }, queue = []) {
       (i.id ? "" : '<div id="similar" role="status" hidden></div>') +
       (i.id
         ? btn(
-            "Build around this piece",
+            icon("Outfits") + " Build outfit",
             () => {
               reset();
               showAnother = true;
               locks = [i.id];
               go("Today");
             },
-            "wide",
+            "buildPiece",
           ) +
           btn(
-            icon("trash") + "Delete piece",
+            icon("trash"),
             () => deletePieces([i.id]),
-            "wide danger",
+            "deletePiece danger", "Delete piece",
           )
         : ""),
     async (o) => {
@@ -1898,10 +1896,20 @@ function edit(i = { type: "" }, queue = []) {
       navigator.storage?.persist?.().catch(() => {});
       if (files.length > 1) edit(undefined, files.slice(1));
     },
-    "Save piece",
+    "Save",
   );
   const form = modal.querySelector("form"),
     el = form.elements;
+  form.classList.add("pieceForm");
+  const footer = document.createElement("div");
+  footer.className = "pieceFooter";
+  footer.append(...form.querySelectorAll(".buildPiece, .deletePiece, button.primary"));
+  form.append(footer);
+  el.photos.multiple = !i.id;
+  el.takeFront.onclick = () => el.camera.click();
+  el.takeBack.onclick = () => el.rearCamera.click();
+  el.pickFront.onclick = () => el.photos.click();
+  el.pickBack.onclick = () => el.rearFile.click();
   const scale = $("#seasonScale");
   function showScale() {
     scale.hidden = el.weatherMode.value !== "specific";
@@ -1919,8 +1927,10 @@ function edit(i = { type: "" }, queue = []) {
   const preview = form.querySelector("#preview"),
     status = form.querySelector("#cutStatus"),
     refine = form.querySelector("#refine"),
-    submit = form.querySelector("button:not([type])"),
+    submit = form.querySelector(".pieceFooter .primary"),
     cancel = form.querySelector("#cancelCut");
+  preview.innerHTML = pic(i);
+  cancel.hidden = true;
   let frontCut, rearCut;
   const rear = form.querySelector("#rear");
   const prior = [i.beforeFront, i.beforeBack];
@@ -2155,7 +2165,7 @@ function edit(i = { type: "" }, queue = []) {
             frontCut = cut;
             src = result.src;
             preview.innerHTML = pic({photo: src, cutout: true});
-            state("Front photo updated");
+            state("");
           }
           prior[side] = original;
           if (revertEffect) restoreCut[side] = revertEffect;
@@ -2170,19 +2180,48 @@ function edit(i = { type: "" }, queue = []) {
       note.textContent = err.message;
     }
   }
-  refine.onclick = preview.onclick = () => enlarge(false);
-  el.editRear.onclick = el.rearPreview.onclick = () => enlarge(true);
+  async function viewPhoto(back) {
+    if (processing || backBusy) return;
+    const photo = (back ? backPhoto : src) || await sampleBlob(i.tile, back, true);
+    if (!form.isConnected) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "cutEditor photoViewer";
+    dialog.innerHTML = `<div class="row"><strong>${back ? "Back" : "Front"}</strong>
+      <button aria-label="Close photo">${icon("close")}</button></div>
+      <div class="cutStage"><img id="comparison" alt="${esc(i.name || "Garment")}" width="640" height="640" draggable="false"><canvas hidden></canvas><span class="brushRing" hidden></span></div>
+      <div class="row"><button id="zoom">2×</button><button class="primary">${icon("edit")} Edit</button></div>`;
+    document.body.append(dialog);
+    dialog.querySelector("img").src = photo;
+    dialog.onclose = () => dialog.remove();
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.querySelector(".primary").onclick = () => {
+      dialog.close();
+      enlarge(back);
+    };
+    dialog.showModal();
+    bindCutStage(dialog);
+  }
+  refine.onclick = () => enlarge(false);
+  el.editRear.onclick = () => enlarge(true);
+  el.expandFront.onclick = preview.onclick = () => viewPhoto(false);
+  el.expandRear.onclick = el.rearPreview.onclick = () => viewPhoto(true);
   function showRear(message = "") {
     const preview = rearPicture({ ...i, photo: src, backPhoto });
-    rear.querySelector("summary").textContent = backBusy ? "Processing back photo…" :
-      preview ? "Back photo · Added" : "Add back photo (optional)";
+    if (backBusy) message = "Processing…";
     rear.querySelector("#rearPreview").innerHTML = preview;
     rear.querySelector("small").textContent = message;
     el.rearPreview.hidden = !preview;
     el.editRear.hidden = !preview && !rearCut;
     el.removeRear.hidden = !preview && !rearCut;
     refine.hidden = !frontCut && !src && !(demo && Number.isInteger(i.tile));
-    form.querySelector("#preview").disabled = processing || refine.hidden;
+    el.expandFront.hidden = refine.hidden || failed || (!src && !Number.isInteger(i.tile));
+    el.expandRear.hidden = !preview;
+    el.preview.hidden = el.expandFront.hidden || processing || failed;
+    form.querySelector("#front").classList.toggle("emptyFace", el.preview.hidden);
+    rear.classList.toggle("emptyFace", !preview);
+    form.querySelector("#front").querySelector(".imageTools").hidden = refine.hidden || processing;
+    rear.querySelector(".imageTools").hidden = !preview;
+    el.preview.disabled = processing || refine.hidden;
     rear.querySelectorAll("button").forEach(b => b.disabled = backBusy);
     submit.disabled = processing || failed || backBusy;
   }
@@ -2335,7 +2374,7 @@ function edit(i = { type: "" }, queue = []) {
     cancel.hidden = false;
     preview.innerHTML =
       '<div class="pic pending">' + icon("Wardrobe") + "</div>";
-    state("Isolating garment on this device…", true);
+    state("Processing…", true);
     try {
       const cut = await isolate(files[0]);
       if (version !== id || !form.isConnected) return;
@@ -2351,12 +2390,10 @@ function edit(i = { type: "" }, queue = []) {
           preview.innerHTML = pic({ photo: src, cutout: true });
           state(
             (suggestion.guess.confidence < 0.5
-              ? "Check the estimated category and details."
-              : i.id
-                ? "Background removed"
-                : "Details filled in · Review before saving") +
+              ? "Check category"
+              : "") +
               (files.length > 1
-                ? " · " + (files.length - 1) + " more after saving"
+                ? " " + (files.length - 1) + " remaining"
                 : ""),
           );
         } catch (err) {
@@ -2777,6 +2814,7 @@ function record(ids, reason, l, o = {}) {
           : !a.worn && a.date === date && key(a.ids) === key(ids);
         return (
           a.reason === "Swap" ||
+          (a.item || null) !== (e.item || null) ||
           !same ||
           thermal(a) !== thermal(e) ||
           (thermal(e) && a.zone !== e.zone)
